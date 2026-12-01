@@ -18,7 +18,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | --- | --- | --- |
 | `rimworld-log` | Collapses a 100k-line log into attributable error signatures and names the mod behind each one | 5 |
 | `rimworld-loadout` | Mod list, load-order health check, dry-run sorting, save-vs-config matching | 6 |
-| `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners | 9 |
+| `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts | 11 |
 
 They are independent — install only what you need. They share the same path conventions (below) and the same `_State` cache directory.
 
@@ -91,13 +91,15 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | --- | --- |
 | `config` | self-check: every resolved path and environment variable |
 | `list_projects` | list local mod projects that have source, flagging source newer than the installed DLL |
-| `build_mod` | build using the project's own `build.ps1` when present, otherwise `csc` from the SDK |
+| `build_mod` | build. Does **not** run the project's `build.ps1` by default (that is arbitrary code); compiles with `csc` from the SDK. Running the script requires explicit opt-in |
 | `api_check` | check whether the types / members / signatures a DLL references still exist in the target version |
 | `check_mod` | whole-package check without building: XML `Class=`, reflection strings, Harmony targets |
 | `install_dll` | install the build output into the mod folder, backing up the old DLL and re-verifying afterwards |
 | `type_info` | inspect a type in the target version: does it exist, which members, with arity and parameter types |
 | `audit_mods` | batch audit every DLL under the version's mod folders, cached by SHA-256 |
 | `diagnose` | take error text or a log, extract type names, and report who defines and who references each one |
+| `scan_mod` | scan a directory for what does not belong in a mod: executables, fake double extensions, extensionless PE files, symlinks, XML with a DTD |
+| `inspect_script` | fingerprint a script without running it: sha256, line count, and download-and-execute / dynamic-execution / encoded-command patterns |
 
 Batch audit over a real install — 561 DLLs for 1.7, 1781 skipped as other versions, 113 with errors:
 

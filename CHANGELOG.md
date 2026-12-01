@@ -4,7 +4,25 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
-Nothing yet.
+### Security — `rimworld-build` no longer executes mod code by default
+
+A mod project can ship a `build.ps1` in its root. `build_mod` used to run it unconditionally, which meant any downloaded mod carrying that file was arbitrary PowerShell one call away. That path is now gated.
+
+- **`build_mod` does not run `build.ps1` unless asked.** It compiles with `csc` and returns the script's `sha256`, byte size, line count and findings under a new `script` field. `method` reads `csc (build.ps1 未执行)`. The resulting DLL is the same; only the script's post-processing is skipped, and `install_dll` covers that.
+- New argument **`runProjectScript`** (default `false`) opts back into the project script.
+- New argument **`allowUnsafeScript`** (default `false`). When the script grades `dangerous`, `runProjectScript: true` alone returns `method: blocked`, `exitCode: -3` and the matching lines instead of running it.
+- New tool **`inspect_script`** — fingerprints a script without executing it: sha256, line count, and two tiers of findings. `dangerous`: download-and-execute, dynamic execution, `-EncodedCommand`, base64 blobs over 200 chars, process/service/registry spawning, reflection loading. `suspicious`: execution policy, writes toward system or startup paths, credential paths, obfuscation. Comment lines are skipped; files over 2 MB are fingerprinted but not line-scanned.
+- New tool **`scan_mod`** — lists what does not belong in a mod directory: executables, scripts, double extensions ending in an executable, extensionless `MZ` files, symlinks and junctions (not followed), files over 32 MB, hidden or system attributes, XML with `<!DOCTYPE`/`<!ENTITY`, assemblies outside `Assemblies\`. Verdict: `clean` / `review` / `suspicious`.
+- `SECURITY.md` and a new [security model](https://micvchan.github.io/rimworld-mcp/security.html) page document exactly what executes and what does not. The short version: no mod DLL is ever loaded — all assembly analysis goes through `System.Reflection.Metadata`.
+
+### Added
+
+- `docs/security.md` on the Pages site.
+- `publish-wiki.ps1` sets a git identity inside the temporary wiki clone, so a fresh `%TEMP%` checkout can commit.
+
+### Fixed
+
+- `publish-wiki.ps1` treated a failed `git commit` as success and printed `Everything up-to-date`. Commit and push now check `$LASTEXITCODE`.
 
 ## [0.1.0] — 2026-12-01
 

@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | `rimworld-log` | 几万行日志聚合成一条条可归因的错误，直接告诉你是哪个模组 | 5 |
 | `rimworld-loadout` | 模组清单、加载顺序体检、排序试跑、存档与清单是否匹配 | 6 |
-| `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因 | 9 |
+| `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因、扫描可疑文件与脚本 | 11 |
 
 三个 server 互相独立，可以只装一个。它们共享同一套路径约定（见下），也共享 `_State` 下的缓存目录。
 
@@ -93,13 +93,15 @@ dotnet build -c Release src/RimworldBuildMCP
 | --- | --- |
 | `config` | 自检：报告解析到的所有路径与环境变量 |
 | `list_projects` | 列出本机带源码的模组工程，标出源码是否比已装 DLL 新 |
-| `build_mod` | 编译。有 `build.ps1` 就沿用项目自己的脚本，没有就用 SDK 里的 csc 直编 |
+| `build_mod` | 编译。默认**不执行**工程里的 `build.ps1`（那是任意代码），走 SDK 的 csc 直编；确实要跑项目脚本时显式授权 |
 | `api_check` | 检查一个 DLL 引用的类型 / 成员 / 签名在目标版本是否还存在 |
 | `check_mod` | 整包体检，不需要先编译：XML 的 Class、源码里的反射、Harmony 目标 |
 | `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读复检 |
 | `type_info` | 查目标版本里某类型是否存在、有哪些成员（含参数个数与参数类型） |
 | `audit_mods` | 批量审计某个版本下所有模组的 DLL，按 SHA-256 缓存，只重查变过的 |
 | `diagnose` | 从报错文本或日志里抓类型名，报告谁定义了它、谁引用了它 |
+| `scan_mod` | 扫一个目录里不属于正常模组内容的东西：可执行文件、伪造扩展名、无扩展名的 PE、符号链接、带 DTD 的 XML |
+| `inspect_script` | 只体检一个脚本、不执行：sha256、行数，以及下载并执行 / 动态执行 / 编码命令一类写法 |
 
 [![audit_mods 输出](docs/images/audit-mods.png)](docs/images/audit-mods.png)
 

@@ -15,6 +15,10 @@ public sealed class BuildResult
     public long DurationMs { get; set; }
     public int Errors { get; set; }
     public int Warnings { get; set; }
+    /// <summary>工程自带 build.ps1 的体检结果；没有脚本时为 null。</summary>
+    public ScriptReport? Script { get; set; }
+    /// <summary>这次为什么走了这条路（跳过了脚本、回退了直编等）。</summary>
+    public string? Note { get; set; }
 }
 
 public static class ModBuilder
@@ -46,17 +50,60 @@ public static class ModBuilder
         return found;
     }
 
-    public static BuildResult Build(string root, string version, string projectPath, IEnumerable<string>? extraRefs = null)
+    /// <summary>
+    /// 编译一个模组工程。
+    ///
+    /// 安全边界：工程根下的 build.ps1 是**可以被执行的任意代码**。模组从工坊下来
+    /// 时就带着它，调用者未必知道里面写了什么。所以默认不跑 —— 走 csc 直编，
+    /// 一样能出 DLL，只是不走项目脚本的安装逻辑。要跑必须显式 runProjectScript，
+    /// 而脚本里出现下载/动态执行一类写法时还要再加 allowUnsafeScript。
+    /// </summary>
+    public static BuildResult Build(
+        string root,
+        string version,
+        string projectPath,
+        IEnumerable<string>? extraRefs = null,
+        bool runProjectScript = false,
+        bool allowUnsafeScript = false)
     {
         var modRoot = FindModRoot(projectPath) ?? throw new DirectoryNotFoundException(projectPath);
         var gameDir = Path.Combine(root, version);
 
-        // 有 build.ps1 就沿用项目自己的构建流程，不另造一套
         var buildPs1 = Path.Combine(modRoot, "build.ps1");
-        if (File.Exists(buildPs1))
-            return RunScript(root, version, buildPs1, modRoot);
+        if (!File.Exists(buildPs1))
+            return CompileWithCsc(root, version, gameDir, modRoot, extraRefs);
 
-        return CompileWithCsc(root, version, gameDir, modRoot, extraRefs);
+        var report = ScriptGuard.Inspect(buildPs1);
+
+        // 1) 没授权：不执行，退回直编，同时把脚本身份交出去
+        if (!runProjectScript)
+        {
+            var r = CompileWithCsc(root, version, gameDir, modRoot, extraRefs);
+            r.Script = report;
+            r.Method = r.Method + " (build.ps1 未执行)";
+            r.Note = "工程里有 build.ps1，为安全默认不执行。确认内容后传 runProjectScript:true 才会走项目脚本；"
+                   + "本次已用 csc 直编。脚本摘要：" + ScriptGuard.Summarize(report);
+            return r;
+        }
+
+        // 2) 授权了，但脚本看起来能拉取或执行外部内容：要再加一层确认
+        if (report.Risk == "dangerous" && !allowUnsafeScript)
+        {
+            return new BuildResult
+            {
+                ExitCode = -3,
+                Method = "blocked",
+                Script = report,
+                Note = "build.ps1 里有下载或动态执行的写法，已拒绝执行。"
+                     + ScriptGuard.Summarize(report)
+                     + "。逐行看过、确认无害后，再传 allowUnsafeScript:true。"
+            };
+        }
+
+        // 3) 正常执行
+        var result = RunScript(root, version, buildPs1, modRoot);
+        result.Script = report;
+        return result;
     }
 
     private static BuildResult RunScript(string root, string version, string script, string modRoot)

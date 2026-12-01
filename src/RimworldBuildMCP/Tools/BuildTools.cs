@@ -135,12 +135,14 @@ public static class BuildTools
         }, J);
     }
 
-    [McpServerTool, Description("编译一个模组工程。若工程根有 build.ps1 就沿用项目自己的构建脚本（保留其安装逻辑）；否则用 csc 直编到 _State\\build\\out_<时间戳>\\，引用按版本自动选（1.7 用根目录 Assembly-CSharp + UnityStubs + .NET Core 运行时，1.6 用 Managed 下的 mscorlib/UnityEngine）。可顺带跑 api_check。")]
+    [McpServerTool, Description("编译一个模组工程。默认不执行工程里的 build.ps1（那是任意代码，工坊模组也可能带），一律用 csc 直编到 _State\\build\\out_<时间戳>\\，引用按版本自动选（1.7 用根目录 Assembly-CSharp + UnityStubs + .NET Core 运行时，1.6 用 Managed 下的 mscorlib/UnityEngine）。确实需要项目自己的安装逻辑时传 runProjectScript:true，届时会先给出脚本的 sha256 与危险写法清单；脚本里有下载/动态执行一类写法还要再加 allowUnsafeScript:true。可顺带跑 api_check。")]
     public static string build_mod(
         [Description("工程目录（模组根，或其下 Source 目录）")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
         [Description("额外引用的程序集，分号分隔的绝对路径。写兼容补丁时要用：调用别的模组的类型（例如复用它的判定逻辑）就得把它的 DLL 引进来")] string? extraRefs = null,
-        [Description("编译后立即做 API 静态检查，默认 true")] bool checkApi = true)
+        [Description("编译后立即做 API 静态检查，默认 true")] bool checkApi = true,
+        [Description("是否执行工程自带的 build.ps1。默认 false —— 执行脚本等于执行任意代码。先看返回里的 script 字段再决定")] bool runProjectScript = false,
+        [Description("脚本里检测到下载/动态执行写法时，是否仍然执行。默认 false。只在已经逐行看过脚本、确认无害时打开")] bool allowUnsafeScript = false)
     {
         var ver = S(version);
         try
@@ -149,7 +151,7 @@ public static class BuildTools
                 ? null
                 : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Where(File.Exists).ToList();
-            var res = ModBuilder.Build(Root, ver, projectPath, extra);
+            var res = ModBuilder.Build(Root, ver, projectPath, extra, runProjectScript, allowUnsafeScript);
             var payload = new Dictionary<string, object?>
             {
                 ["ok"] = res.ExitCode == 0,
@@ -161,10 +163,25 @@ public static class BuildTools
                 ["warnings"] = res.Warnings,
                 ["outputDll"] = res.OutputDll,
                 ["stdout"] = Truncate(res.StdOut, 4000),
-                ["stderr"] = Truncate(res.StdErr, 2000)
+                ["stderr"] = Truncate(res.StdErr, 2000),
+                ["note"] = res.Note,
+                ["script"] = res.Script is null ? null : new
+                {
+                    path = res.Script.Path,
+                    exists = res.Script.Exists,
+                    bytes = res.Script.Bytes,
+                    lines = res.Script.Lines,
+                    sha256 = res.Script.Sha256,
+                    risk = res.Script.Risk,
+                    executed = runProjectScript && res.Method == "build.ps1",
+                    findings = res.Script.Findings.Take(12)
+                }
             };
 
-            if (res.ExitCode != 0)
+            if (res.Method == "blocked")
+                payload["hint"] = "build.ps1 被判为会拉取/执行外部内容，未执行。先看 script.findings 里的行，确认无害后再传 allowUnsafeScript:true；"
+                                + "不想跑脚本就维持默认（csc 直编），功能不受影响。";
+            else if (res.ExitCode != 0)
                 payload["hint"] = "编译失败：先看 stdout 里的 CS 错误行；引用缺失优先检查 build.ps1 的 -HarmonyDll 路径与版本目录。";
 
             if (checkApi && res.ExitCode == 0 && !string.IsNullOrEmpty(res.OutputDll))

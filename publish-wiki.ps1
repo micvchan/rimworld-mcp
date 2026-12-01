@@ -29,6 +29,7 @@ $map = [ordered]@{
     'troubleshooting.md'     = 'Troubleshooting.md'
     'cookbook.md'            = 'Cookbook.md'
     'compatibility-layer.md' = 'Compatibility-Layer.md'
+    'security.md'            = 'Security.md'
     'faq.md'                 = 'FAQ.md'
 }
 
@@ -58,9 +59,14 @@ foreach ($src in $map.Keys) {
 
 Push-Location $wiki
 try {
+    # A fresh clone into %TEMP% does not inherit any identity; set it locally
+    # so the script works on a machine where git has never been configured.
+    git config user.name  "micvchan"
+    git config user.email "micvchan@users.noreply.github.com"
     git add -A
     if (git status --porcelain) {
         git commit -m "docs: sync wiki pages from docs/" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "commit 失败" }
         git push
         if ($LASTEXITCODE -ne 0) { throw "推送失败" }
         "已同步 $written 个页面到 wiki"

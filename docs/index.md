@@ -17,6 +17,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[Troubleshooting](troubleshooting.md)** | it cannot find my install, nothing is attributed, the save broke |
 | **[Cookbook](cookbook.md)** | real tasks, the exact calls, what the output means |
 | **[Compatibility layer](compatibility-layer.md)** | how 1.6 mods run on 1.7 and old saves keep loading |
+| **[Security model](security.md)** | what these tools execute, what they never execute, and how to check a mod before you run it |
 | **[FAQ](faq.md)** | what it does not do, and why |
 
 ## The three servers
@@ -25,7 +26,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | --- | --- | --- |
 | `rimworld-log` | 5 | a 100k-line log collapsed into attributable error signatures, each naming the mod behind it |
 | `rimworld-loadout` | 9 | mod list, load-order health, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7 |
-| `rimworld-build` | 9 | building mods, static API verification, batch audit, cross-tool attribution |
+| `rimworld-build` | 11 | building mods, static API verification, batch audit, cross-tool attribution, suspicious-file and script scanning |
 
 They are independent. Install only what you need — they share path conventions and the same `_State` cache directory.
 
