@@ -176,6 +176,20 @@ RimArcho is a separate mod-manager CLI with its own MCP server. Nothing here mod
 - `rimworld-loadout` reports an `environment` block: whether RimArcho is installed, whether this `ModsConfig.xml` is managed by it (presence of `ModsConfig.xml.rimarcho.bak`), and a plain warning that RimArcho's next save/launch will overwrite the ordering written here
 - `sort_plan` / `sort_apply` still work, but the conflict is surfaced first rather than discovered later
 
+## Pairing with RimworldDataServer
+
+[RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) is the other half rather than a competitor: a data-side MCP server that builds a Def database from every content pack's XML (inheritance resolved, patches applied, cached in `defdb.db`), resolves localization, and reports which DLL a mod actually loads per version. Nothing here requires it, and nothing here wraps it.
+
+The split is worth stating because neither tool list makes it obvious:
+
+- **It owns the data** — Def values, merged patches, translations, assembly paths. This toolkit deliberately does not build a second Def database: two caches of one truth go stale independently, and when they disagree you cannot tell which one is wrong.
+- **This toolkit owns the failure** — logs, load-order health, compile and static API verification, saves, suspicious files. None of that is in its scope: it has no log tools, does not compile, does not read saves.
+- **The handoff that matters** — its queries default to active content, so a Def defined by a *disabled* mod looks exactly like a Def that does not exist. `diagnose` separates those two cases and tells you to re-query with `includeInactive=true`, instead of writing a patch for something that is merely switched off.
+
+Different runtimes, no conflict: .NET 10 to build it, .NET 8 here.
+
+Full split, the coexistence caveats (`_Compat`, `sort_apply`, cache keys) and a four-entry client config: **[Pairing with RimworldDataServer](docs/rimworlddataserver.md)**.
+
 ## Known limits
 
 - Parameter types are compared as full-name strings; generic parameters use `!0` / `!!0` placeholders and only match an identical spelling

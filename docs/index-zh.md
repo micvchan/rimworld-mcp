@@ -21,6 +21,7 @@ title: RimWorld MCP 工具集
 | **[兼容层](compatibility-layer-zh.md)** | 1.6 模组怎么跑到 1.7 上，旧存档为什么还能载入 |
 | **[兼容模组分类](compat-mods-zh.md)** | 按「改了什么」分类：存档编码、补丁框架、预加载器，各自对应哪个工具 |
 | **[外部程序](external-tools-zh.md)** | RimArcho、工坊、反编译器——谁覆盖谁的文件，什么顺序 |
+| **[与 RimworldDataServer 搭配](rimworlddataserver-zh.md)** | 数据侧管什么、这边管什么、中间怎么交接 |
 | **[安全模型](security-zh.md)** | 这些工具会执行什么、永远不执行什么、怎么在跑之前先看一个模组 |
 | **[FAQ](faq-zh.md)** | 它不做什么，以及为什么 |
 

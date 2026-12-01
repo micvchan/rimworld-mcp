@@ -52,6 +52,17 @@ ilspycmd -t RimWorld.DefOfHelper <文件> # 单个类型，完整签名
 
 `.rimunity` 就是改了扩展名的普通 PE 程序集，不需要任何特殊处理就能读。注意 `Verse.DefOfHelper` 不存在——那个 helper 类型住在 `RimWorld` 里，这个五秒钟的检查能省掉一小时的困惑。
 
+## RimworldDataServer 与 DecompilerServer
+
+另外两个读同一套安装的 MCP server，值得和这些工具一起跑：
+
+- **[RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP)**（`afbqwer/RimworldDataMCP`，.NET 10）——Def 数据库，继承与 patch 已解析，缓存成 `defdb.db`，另有本地化和逐版本的程序集路径。
+- **[DecompilerServer](https://github.com/pardeike/DecompilerServer)**——接住那些程序集路径，返回真正的 C# 而不是元数据。
+
+它们只读不写，破坏不了这里的东西。唯一有交集的是缓存：DataServer 的 `defdb.db` 以 XML 的修改时间／长度加上内容包顺序与 activeOrder 为键，所以 `sort_apply` 之后不需要重建，而这套工具从不在原地改写模组 XML。
+
+各自做到哪里为止、中间的交接怎么做，在这单独一页：**[与 RimworldDataServer 搭配使用](rimworlddataserver-zh.md)**。
+
 ## 这些工具不碰的东西
 
 - **不注入进程。** server 只读文件、只 spawn `csc` 去编译。它们从不挂到运行中的游戏上，不改内存，不加载模组程序集。

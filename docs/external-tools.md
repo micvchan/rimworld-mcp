@@ -52,6 +52,17 @@ ilspycmd -t RimWorld.DefOfHelper <file> # one type, full signature
 
 `.rimunity` is a plain PE assembly with a different extension; nothing special is needed to read it. Note that `Verse.DefOfHelper` does not exist — the helper type lives in `RimWorld`, which is a five-second check that saves an hour of confusion.
 
+## RimworldDataServer and DecompilerServer
+
+Two other MCP servers that read the same install and are worth running alongside these:
+
+- **[RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP)** (`afbqwer/RimworldDataMCP`, .NET 10) — Def database with inheritance and patches resolved, cached in `defdb.db`, plus localization and per-version assembly paths.
+- **[DecompilerServer](https://github.com/pardeike/DecompilerServer)** — takes those assembly paths and returns real C# instead of metadata.
+
+They read, they do not write, so they cannot break anything here. The one interaction is the cache: DataServer keys `defdb.db` on XML mtime/length plus content-pack and active order, which is why it needs no rebuild after `sort_apply` and why nothing here rewrites mod XML in place.
+
+Where each one stops, and the handoff between them, is on its own page: **[Pairing with RimworldDataServer](rimworlddataserver.md)**.
+
 ## What the tools do not touch
 
 - **No process injection.** The servers read files and spawn `csc` to compile. They never attach to the running game, never patch memory, never load a mod assembly.

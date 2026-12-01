@@ -21,6 +21,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[Compatibility layer](compatibility-layer.md)** | how 1.6 mods run on 1.7 and old saves keep loading |
 | **[Compatible mods](compat-mods.md)** | by category: save encoding, patch frameworks, preloaders — and which tool handles each |
 | **[External tools](external-tools.md)** | RimArcho, the workshop, decompilers — who overwrites whose files, in what order |
+| **[Pairing with RimworldDataServer](rimworlddataserver.md)** | what the data side owns, what this side owns, and the handoff between them |
 | **[Security model](security.md)** | what these tools execute, what they never execute, and how to check a mod before you run it |
 | **[FAQ](faq.md)** | what it does not do, and why |
 

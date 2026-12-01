@@ -4,6 +4,15 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — the data side is named, and the handoff is written down
+
+The toolkit had never said out loud that [RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) is the other half rather than a competitor. Verified against a local clone of `afbqwer/RimworldDataMCP` (14 tools, .NET 10, `defdb.db` cache) before writing a word of it.
+
+- `docs/rimworlddataserver.md` / `docs/rimworlddataserver-zh.md` (wiki `RimworldDataServer` / `RimworldDataServer-zh`) — what the data side owns (Def inheritance and patches, localization, per-version assembly paths), what this side owns (logs, order health, compile and static API checks, saves, suspicious files), and the coexistence points that actually bite: `_Compat` living outside every Mods directory, `sort_apply` not forcing a `defdb.db` rebuild because the active order is part of the cache key, and no tool here rewriting mod XML in place.
+- The handoff worth knowing: its queries default to active content, so a Def defined by a **disabled** mod is indistinguishable from a missing Def. `diagnose` separates them and points at `includeInactive=true`.
+- Explicitly no second Def database: two caches of one truth go stale independently, and nothing in the output tells you which one is wrong.
+- Cross-linked from both READMEs, `docs/index` and `docs/external-tools`; `publish-wiki.ps1` now maps 24 pages.
+
 ### Added — a reply standard, and a triage ledger
 
 A reply that only asks for more information is now a documented failure mode, not a style choice.

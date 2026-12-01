@@ -174,6 +174,20 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 - `rimworld-loadout` 的 `check_load_order` 会返回一个 `environment` 块：RimArcho 是否安装、这份 `ModsConfig.xml` 是否由它管理（存在 `ModsConfig.xml.rimarcho.bak` 即视为管理过），并给出明确提示——它下次 save / launch 会用自己的列表覆盖这里写入的顺序
 - `sort_plan` / `sort_apply` 照常可用，但冲突会在动手前说出来，而不是事后才发现
 
+## 与 RimworldDataServer 搭配
+
+[RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) 不是竞争者，是另一半：**数据侧**的 MCP server，把每个内容包的 XML 建成 Def 数据库（解析继承、应用 patch，落成 `defdb.db` 增量缓存），提供本地化查询，并给出某个模组在指定版本实际加载哪个 DLL。这里既不依赖它，也不包装它。
+
+这段分工值得写下来，因为光看两边的工具清单都看不出来：
+
+- **数据归它**——Def 取值、合并后的 patch、翻译、程序集路径。这套工具刻意不建第二份 Def 数据库：同一份事实两个缓存会各自过期，两边对不上时你没法判断谁错。
+- **故障归这边**——日志、加载顺序健康度、编译与 API 静态校验、存档、可疑文件。这些都不在它的范围内：它没有日志工具，不编译，也不读存档。
+- **最值钱的一次交接**——它的查询默认只含启用中的内容，所以由**未启用**模组定义的 Def，看起来和"这个 Def 不存在"一模一样。`diagnose` 能把两种情况分开，并提示改用 `includeInactive=true` 重新查，而不是为一个只是被关掉的东西写补丁。
+
+运行时不同、互不冲突：它是 .NET 10，这里是 .NET 8。
+
+完整分工、共存注意点（`_Compat`、`sort_apply`、缓存键）和四条目客户端配置：**[与 RimworldDataServer 搭配使用](docs/rimworlddataserver-zh.md)**。
+
 ## 已知边界
 
 - 参数类型按全名字符串比较，泛型形参用 `!0` / `!!0` 占位，写法完全一致才判等
