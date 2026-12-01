@@ -211,6 +211,12 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 - Harmony 及其二进制（构建时通过 NuGet 引用）
 - 其他人的第三方工具或其中任何代码
 
+## 更新记录
+
+`CHANGELOG.md` 英文，`CHANGELOG.zh-CN.md` 中文。一个版本一条：加了什么、修了什么，以及——在关键处——为什么原来的行为是错的。
+
+下载页上的发布说明由 `make-release-notes.ps1` 从这两个文件生成，所以一个 release 会用中英两种语言说清改了什么，而不是一个只有压缩包的空页面。
+
 ## License
 
 MIT，见 `LICENSE`。作者：micvchan。

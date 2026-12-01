@@ -4,6 +4,15 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — release notes that say what changed, in both languages
+
+The v0.3.0 download page was an empty body with a zip on it. Anyone landing there had to open the changelog in another tab to find out whether the release was worth downloading.
+
+- `CHANGELOG.zh-CN.md` — a Chinese changelog covering every version, keeping tool and argument names untranslated because they are the public API.
+- `make-release-notes.ps1 -Tag v0.4.0` — pulls that version's section out of both changelogs and writes `release-notes.md`: English, then 中文, then what is inside the zip and where the full history lives. It warns instead of failing when one side has no entry, so a release cannot be blocked by a missing paragraph.
+- `.github/workflows/release.yml` runs it before attaching the asset and passes `body_path`, so a tagged release arrives with notes already written. `-AssetName` exists because v0.1.0 shipped as `rimworld-mcp-0.1.0-win-x64.zip` without the leading `v`.
+- Backfilled: v0.3.0 and v0.2.0 replaced their empty bodies with the generated notes; v0.1.0 kept its hand-written English body and gained a 中文 section after it.
+
 ### Added — a wiki sidebar and footer, generated instead of typed
 
 Twenty-four pages with only the Home table to navigate them is a reading problem on a phone.

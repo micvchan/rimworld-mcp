@@ -213,6 +213,12 @@ You have to supply the following yourself:
 - Harmony and its binaries (referenced via NuGet at build time)
 - any third-party tool or code from other projects
 
+## Changelog
+
+`CHANGELOG.md` in English, `CHANGELOG.zh-CN.md` in Chinese. One entry per version: what was added, what was fixed, and — where it matters — why the old behaviour was wrong.
+
+The release notes on the download page are generated from these two files by `make-release-notes.ps1`, so a release says what changed in both languages instead of being an empty page with a zip on it.
+
 ## License
 
 MIT, see `LICENSE`. Author: micvchan.

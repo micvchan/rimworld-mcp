@@ -1,0 +1,133 @@
+# 更新记录
+
+本文件是 [CHANGELOG.md](CHANGELOG.md) 的中文版。版本号、日期、工具名、参数名、枚举值一律不译——它们是公开 API，翻成中文会让调用方对不上。
+
+发布日期用 ISO 格式。版本遵循 [SemVer](https://semver.org/)：工具名与参数名就是公开 API，破坏其中任何一个都算大版本。
+
+## [Unreleased]
+
+### 新增 — 点名数据侧，把交接写清楚
+
+这套工具此前从未明说 [RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) 是另一半而不是竞争者。写之前先对着本机 `afbqwer/RimworldDataMCP` 的克隆核过（14 个工具、.NET 10、`defdb.db` 缓存）。
+
+- `docs/rimworlddataserver.md` / `docs/rimworlddataserver-zh.md`（wiki `RimworldDataServer` / `RimworldDataServer-zh`）——数据侧管什么（Def 继承与 patch 合并、本地化、逐版本程序集路径），这边管什么（日志、顺序健康度、编译与 API 静态校验、存档、可疑文件），以及真正会咬人的三处共存点：`_Compat` 在所有 Mods 目录之外、`sort_apply` 不会逼 `defdb.db` 重建（activeOrder 本身就在缓存键里）、这边任何工具都不原地改写模组 XML。
+- 最值得知道的一次交接：它的查询默认只含启用中的内容，所以由**未启用**模组定义的 Def，和"这个 Def 不存在"长得一模一样。`diagnose` 把两者分开，并指向 `includeInactive=true`。
+- 明确不建第二份 Def 数据库：同一份事实两个缓存会各自过期，而输出里没有任何东西告诉你哪一份是错的。
+- 两份 README、`docs/index`、`docs/external-tools` 都已交叉引用；`publish-wiki.ps1` 现在映射 24 个页面。
+
+### 新增 — Wiki 侧边栏与页脚，生成而不是手写
+
+24 个页面只靠 Home 里一张表导航，在手机上是个阅读问题。
+
+- `publish-wiki.ps1` 现在会写 `_Sidebar.md`，GitHub 会把它渲染在每一页左侧：英文列表、中文列表，然后是仓库／issue／release 链接。页面名取自发布页面用的同一份 `$map`，所以改名不会再留下死链——映射里没有的源文件会直接报错，而不是悄悄产出 404。
+- 侧边栏刻意做成平的：每种语言 11 条，不做层级，因为 wiki 左栏只有约 200px 宽。
+- `_Footer.md` 同样是生成的，一行写清：项目由 AI 协同、许可与维护者、中英双语的 issue 分诊规范入口，以及"AI 起草的回复会明确标注"这条承诺。
+
+### 新增 — 回复规范与分诊台账
+
+只请求更多信息的回复，现在是有据可查的失败模式，而不是风格选择。
+
+- `docs/issue-triage.md` / `docs/issue-triage-zh.md`（wiki `Issue-Triage` / `Issue-Triage-zh`）——每个 issue 必须以**已修**、**可执行的绕法**、**明确不修并给出原因**三种结局之一收尾。回复走三段式：先归因到具体代码路径，再给对应答案，最后才是一个具体的一次性问题。若提问者是被本仓库里的东西卡住，规则是先修我们这边再回复，而不是让他们绕路。
+- `sync-issues.ps1` 现在维护 `_State\issues\TRIAGE.md`：只在缺失时创建，新条目追加，已有行绝不覆盖。列为：编号、类型、卡住什么、我们的答案、状态、是否已回复。
+- 在没有 issue 的仓库上也会建出空台账，让机制先于第一份报告存在。
+
+### 新增 — 写明 AI 协同，并让 issue 闭环落在本地
+
+项目现在明确说明自己是怎么造出来的，issue 也不再是只有维护者开浏览器才看的地方。
+
+- `docs/ai-collaboration.md` / `docs/ai-collaboration-zh.md`——谁决策、谁写、谁验证，助手不被允许声称什么，以及这对提 issue 的人意味着什么。两份 README 都有链接，wiki 页为 `AI-Collaboration` / `AI-Collaboration-zh`。
+- README 徽章，以及 `README.md` / `README.zh-CN.md` 首屏的一段说明。
+- `sync-issues.ps1`——把每个 issue 连同评论拉进 `<RIMWORLD_ROOT>\_State\issues\`，生成 `INDEX.md` 与每个 issue 一个 markdown 文件，于是分诊与修复都对着真实代码做。同一个脚本负责回复（`-Reply <n> -Body ...` / `-BodyFile`）、关闭（`-Close <n>`），并可用 `-AiDrafted` 在回复前置一句"AI 助手起草，维护者已确认"，让页面上那句承诺是机制保证而不只是习惯。
+- issue 内容刻意落在仓库**之外**：那是别人的话，不是项目源码。
+
+### 新增 — 文档双语
+
+`docs/` 下每一页现在都有中英两份，顶部一行 `**English** | [中文](...)` 切换。英文页保留原文件名，所以九个既有 GitHub Pages 地址（如 `compat-mods.html`）仍然有效；中文页统一 `*-zh.md`。
+
+- 中文对应页：`index-zh.md`、`getting-started-zh.md`、`troubleshooting-zh.md`、`cookbook-zh.md`、`compatibility-layer-zh.md`、`compat-mods-zh.md`、`external-tools-zh.md`、`security-zh.md`、`faq-zh.md`。
+- `getting-started.md` 与 `troubleshooting.md` 原先只有中文，现在两份都有；中文正文移到 `-zh` 文件，而不是丢掉。
+- `publish-wiki.ps1` 映射全部 18 个文件，于是 wiki 上英文页旁边有了 `Home-zh`、`Compatible-Mods-zh`。
+- `troubleshooting.md` 补了两条实实在在踩过的坑：40,000 文件 / 3.3 GB 的 junction 重复计数，以及怎么在不屏蔽整个可执行文件类别的前提下放行一个预加载器。
+
+## [0.3.0] — 2026-12-01
+
+### 新增 — 存档可移植性
+
+带压缩模组写出的存档是 zstd 帧，不是 XML。发给一个没装那个模组的玩家，对方游戏直接打不开。两个工具把这个从"一句解释"变成了"可以处理"。
+
+- **`save_format`**（只读）——读 `.rws` 的前四个字节，报出 `zstd` / `gzip` / `zip` / `xml`，并指出是哪个启用中的模组干的（按 `AmCh.SaveFileCompression`、`Revolus.Compressor`、`Mlie.SavegameCompressor`、`InsertKey.RWSCompressor`、`Keepercraft.RimKeeperSaves` 匹配），以及对面会发生什么。
+- **`save_plain`**——解压到 `_State\plain\` 下的**新**文件，原档一个字节不动，并回读输出前几个字节证明它以 `<?xml` 开头。处理了 UTF-8 BOM，真实存档都有，而朴素的"看第一个字节"会误判。实测：5,280,818 B 的 zstd → 75,175,986 B 的 XML。
+
+### 修复 — `scan_mod` 会跟进目录 junction
+
+`scan_mod` 原本用 `RecurseSubdirectories = true` 加 `AttributesToSkip = 0`。本意是看得见隐藏与系统文件，实际效果是**走进了 junction**，挂在 `<版本>\Mods\` 下的工坊目录被数了第二遍。一个 36,888 文件的安装报出 `files: 40000, truncated: true, 3.3 GB`——真实数字是 36,888 文件 / 1.66 GB。
+
+现在扫描自己用栈递归，把 junction 记为 `link`（等级 `review`）且不深入。隐藏与系统文件照旧上报，因为不再靠 `AttributesToSkip` 控制这两件事。
+
+### 新增 — 给 `scan_mod` 加白名单
+
+`ignore` 接受逗号分隔、不区分大小写的路径子串，`<root>\_State\scan_allow.txt` 每次调用都会合并进来（一行一条，`#` 注释）。这是给"自己构建的、或已经核过的"文件用的——另一种做法是屏蔽整个类别，而那会把下一个真问题一起藏起来。
+
+### 新增 — 按模组类别写的文档
+
+- `docs/compat-mods.md`——按它们在磁盘上改了什么分组（存档编码、补丁框架、预加载器、存档操作），每条都带 `packageId`、冲突集合，以及该由哪个工具处理。
+- `docs/external-tools.md`——RimArcho、工坊、反编译器：各自拥有哪个文件，按什么顺序互相覆盖。
+
+## [0.2.0] — 2026-12-01
+
+### 安全 — `rimworld-build` 默认不再执行模组代码
+
+模组工程根目录可以带一个 `build.ps1`。`build_mod` 原先是无条件执行它，等于任何下载来的模组只要带了那个文件，任意 PowerShell 就隔一次调用。这条路现在设了闸。
+
+- **`build_mod` 不主动跑 `build.ps1`。** 它用 `csc` 编译，并在新的 `script` 字段里返回脚本的 `sha256`、字节数、行数与发现项。`method` 显示 `csc (build.ps1 未执行)`。产出的 DLL 一样，只是跳过脚本的后处理，而这件事 `install_dll` 能覆盖。
+- 新参数 **`runProjectScript`**（默认 `false`）用于重新选择执行工程脚本。
+- 新参数 **`allowUnsafeScript`**（默认 `false`）。当脚本评级为 `dangerous` 时，只给 `runProjectScript: true` 会返回 `method: blocked`、`exitCode: -3` 和命中的那些行，而不是执行它。
+- 新工具 **`inspect_script`**——不执行就给脚本做指纹：sha256、行数，以及两级发现项。`dangerous`：下载即执行、动态执行、`-EncodedCommand`、超过 200 字符的 base64 块、拉起进程／服务／注册表、反射加载。`suspicious`：执行策略、向系统或启动目录写入、凭据路径、混淆。注释行跳过；超过 2 MB 的文件只做指纹，不逐行扫。
+- 新工具 **`scan_mod`**——列出不该出现在模组目录里的东西：可执行文件、脚本、以可执行扩展名结尾的双扩展名、无扩展名的 `MZ` 文件、符号链接与 junction（不跟进）、超过 32 MB 的文件、隐藏或系统属性、带 `<!DOCTYPE`/`<!ENTITY` 的 XML、`Assemblies\` 之外的程序集。结论：`clean` / `review` / `suspicious`。
+- `SECURITY.md` 与新的[安全模型](https://micvchan.github.io/rimworld-mcp/security-zh.html)页写明到底什么会被执行、什么不会。短版本：任何模组 DLL 都不会被加载——所有程序集分析都走 `System.Reflection.Metadata`。
+
+### 新增
+
+- Pages 站点上的 `docs/security.md`。
+- `publish-wiki.ps1` 在临时 wiki 克隆里设置 git 身份，让全新的 `%TEMP%` 检出也能提交。
+
+### 修复
+
+- `publish-wiki.ps1` 曾把失败的 `git commit` 当成成功，并打印 `Everything up-to-date`。现在 commit 与 push 都检查 `$LASTEXITCODE`。
+
+## [0.1.0] — 2026-12-01
+
+首个公开版本。三个 MCP server，20 个工具。
+
+### `rimworld-log`
+
+- `list_logs`、`log_summary`、`log_attribute`、`log_diff`、`log_watch`
+- 把六位数行的日志收敛成可归属的错误签名，并为每条指出背后的模组
+- 读取 `*-SaveData` 下的 `ArchoMonitor.log` / `ArchoMonitor-prev.log`，RimArcho 录的会话不用复制文件就能分析
+- `log_watch` 按字节偏移读，重复调用不会把同一条日志算两次
+
+### `rimworld-loadout`
+
+- `list_mods`、`check_load_order`、`check_save`、`sort_plan`、`sort_apply`、`save_baseline`
+- `compat_plan`——对目标版本给每个启用模组评级：`ready` / `dll_clean` / `xml_only` / `needs_testing` / `broken`
+- `compat_pack`——在 `_Compat/<版本>/` 下做升级副本，只改副本的 `About.xml` 并生成 `LoadFolders.xml`；`packageId` 保留，老存档才能继续对上
+- `save_upgrade`——改写 `gameVersion`，按精确匹配、再按归一化的同模组识别重绑 `modIds` 里的旧 `packageId`，先备份，再回读证明改到位了
+- 写出的 zstd 帧带 frame content size，与 RimWorld 自己产出的格式一致
+- 返回 `environment` 块：RimArcho 是否安装、它是否管理这份 `ModsConfig.xml`、以及它下次保存会覆盖这里写入的顺序
+
+### `rimworld-build`
+
+- `config`、`list_projects`、`build_mod`、`api_check`、`check_mod`、`install_dll`、`type_info`、`audit_mods`、`diagnose`
+- 静态检查比较参数个数、完整参数类型与基类链，而不只是成员名；Harmony 的 attribute 目标从 attribute blob 读，不靠猜字符串
+- `audit_mods` 按 SHA-256 逐 DLL 缓存，第二次只复查变化的部分，并在缓存旁写完整 CSV
+- `strictVersion=true` 跳过属于其他版本的 DLL——这是 11,871 条混版本错误与 561 条可行动错误之间的差别
+- `diagnose` 闭合跨工具的那一环：从日志签名里提取类型名、查目标版本的原版索引、遍历每个模组程序集找出谁定义谁引用、扫 patch XML 里的 `Class=`
+- 与 `.dll` 同等对待 `.rimunity`——RimWorld 1.7 改名后的模组程序集格式，同一个 PE 容器
+- `build_mod` 接受 `extraRefs`，于是兼容补丁可以对着另一个模组的程序集编译
+
+### 仓库
+
+- MIT 许可
+- 双语 README（`README.md` 英文，`README.zh-CN.md` 中文），配真实输出的截图
+- push 与 PR 都跑三个工程的 CI
+- 全部本地运行：不联网，缓存在 `<RIMWORLD_ROOT>\_State\`，随时可删

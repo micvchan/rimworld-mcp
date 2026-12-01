@@ -21,3 +21,6 @@ Player.log
 
 # 本机配置
 config/local.json
+
+# 发布说明由脚本生成
+release-notes.md

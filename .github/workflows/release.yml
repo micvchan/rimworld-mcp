@@ -74,9 +74,19 @@ jobs:
           Get-Item $zip | ForEach-Object { "{0} — {1:N2} MB" -f $_.Name, ($_.Length / 1MB) }
         id: pack
 
+      - name: Compose release notes (English + 中文)
+        shell: pwsh
+        run: |
+          # Notes are generated from the two changelogs, not typed into the
+          # release page. One place to edit, both languages on the download page.
+          $tag = '${{ github.ref_name }}'
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $tag = '${{ inputs.tag }}' }
+          ./make-release-notes.ps1 -Tag $tag -OutFile release-notes.md
+
       - name: Attach to the release
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.pack.outputs.asset }}
+          body_path: release-notes.md
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: false
