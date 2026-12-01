@@ -17,6 +17,10 @@ RimArcho runs its own MCP server over the same `ModsConfig.xml`. Until now the o
 
 Verified against a live install with archo present: `sort_apply{confirm:true}` returned `managed_by_rimarcho` and left `ModsConfig.xml` at 24,724 B / `21:05:03` untouched; `check_load_order` returned `active: 620, errors: 4` with `authority`; `sort_plan` returned `beforeCount: 626, afterCount: 626, moveCount: 0` with `rimArchoNote`. The `overrideRimArcho` landing path is implemented but was not exercised — writing a load order nobody asked to change is not a test.
 
+### Changed — dependencies are bumped only where they are exercised
+
+`ZstdSharp.Port` 0.8.5 → 0.9.1 went in after decompressing the same 75 MB zstd save with byte-identical output. `Microsoft.Extensions.Hosting` 11.0.0 was declined three times in one month (#3, #4, #5), and the reason is worth keeping: it is the .NET 10 line, these projects are `net8.0`, and `ModelContextProtocol` 2.4 pins `Extensions` 8.x — so taking it is a retarget of all three servers at once, not a version bump. `dependabot.yml` now ignores semver-major `Microsoft.Extensions.*`; the PRs were closed with that reasoning rather than merged into an untested runtime mix.
+
 ### Fixed — `docs/external-tools` described RimArcho from memory
 
 The page claimed `sort_apply` returns `environment.archoManagesThisConfig: true` and that `list_mods` reports `archoPresent`. Neither field has ever existed in any version. The section now carries the real keys, the refusal, the division-of-labour table and the one-way reference grammar (`pkg:` portable, `#id` / `p:` / `log:E` not).

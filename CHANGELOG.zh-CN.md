@@ -19,6 +19,10 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 实测（本机确实装着 archo）：`sort_apply{confirm:true}` 返回 `managed_by_rimarcho`，`ModsConfig.xml` 仍是 24,724 B / `21:05:03` 未被改动；`check_load_order` 返回 `active: 620, errors: 4` 并带 `authority`；`sort_plan` 返回 `beforeCount: 626, afterCount: 626, moveCount: 0` 并带 `rimArchoNote`。`overrideRimArcho` 的落盘路径已实现但没实跑——去改一份没人要求改的加载顺序，不叫测试。
 
+### 变更 — 依赖只在真正用到的地方升
+
+`ZstdSharp.Port` 0.8.5 → 0.9.1 收下了，验证方式是拿同一份 75 MB zstd 存档解压，输出与 0.8.5 逐字节一致。`Microsoft.Extensions.Hosting` 11.0.0 一个月内被拒了三次（#3、#4、#5），理由值得写下来：它是 .NET 10 那条线，这三个工程是 `net8.0`，而 `ModelContextProtocol` 2.4 钉的是 `Extensions` 8.x——所以那不是升版本，是把三个 server 一起重定向。`dependabot.yml` 现在忽略 `Microsoft.Extensions.*` 的 semver-major；那三个 PR 是带着这条理由关掉的，不是并进一个没人测过的运行时混搭里。
+
 ### 修正 — `docs/external-tools` 之前是凭记忆写的 RimArcho
 
 那一页写着 `sort_apply` 会返回 `environment.archoManagesThisConfig: true`、`list_mods` 会报 `archoPresent`。这两个字段在任何版本里都不存在。现在这一段改成真实字段名、拒绝写入的行为、分工表和单向的引用语法（`pkg:` 可搬，`#id` / `p:` / `log:E` 不行）。

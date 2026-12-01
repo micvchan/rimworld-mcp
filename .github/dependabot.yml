@@ -2,6 +2,11 @@ version: 2
 updates:
   - package-ecosystem: "nuget"
     directory: "/src/RimworldLogMCP"
+    # Microsoft.Extensions.* majors follow the .NET runtime line (8 = net8.0).
+    # Taking 11.0.0 would mean retargeting all three projects at once, not a bump.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
@@ -12,6 +17,11 @@ updates:
 
   - package-ecosystem: "nuget"
     directory: "/src/RimworldLoadoutMCP"
+    # Microsoft.Extensions.* majors follow the .NET runtime line (8 = net8.0).
+    # Taking 11.0.0 would mean retargeting all three projects at once, not a bump.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
@@ -22,6 +32,11 @@ updates:
 
   - package-ecosystem: "nuget"
     directory: "/src/RimworldBuildMCP"
+    # Microsoft.Extensions.* majors follow the .NET runtime line (8 = net8.0).
+    # Taking 11.0.0 would mean retargeting all three projects at once, not a bump.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
