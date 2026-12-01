@@ -4,6 +4,14 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Changed — MCP SDK 2.1 → 2.4, and the stdout leak it exposed
+
+`ModelContextProtocol` went to 2.4.0 in all three servers. The version bump compiled clean, and that is exactly why it was worth running: **2.4 logs the stdio transport at Information level, and the console logger sends everything below the stderr threshold to stdout** — so a client would have received `info: ...` lines spliced into the JSON-RPC stream and failed to parse it.
+
+- `RimworldLogServer` and `RimworldLoadoutServer` had `LogToStandardErrorThreshold = Warning`, which is the wrong value here: warnings went to stderr and everything else, including the new transport chatter, went to stdout. Both now use `Trace`, so every log line goes to stderr and stdout carries nothing but protocol traffic.
+- Verified by driving each executable over real stdio: `initialize` → `tools/call` for `list_logs`, `list_mods`, `config` and `game_status` all returned pure JSON. The `list_mods` run parsed 629 mods (621 active).
+- If you build on this SDK yourself: never leave the console provider at its default threshold. When stdout *is* the wire, `Trace` is the only safe value.
+
 ### Added — the game loop: launch, watch, verdict — and a skeleton for the next mod
 
 The expensive part of mod work is not writing code. It is launching the game, over and over, to find out whether the change broke something. Five tools now cover that loop and the start of the next one.

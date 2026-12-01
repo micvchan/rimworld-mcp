@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### 变更 — MCP SDK 2.1 → 2.4，以及它暴露出来的 stdout 污染
+
+三个服务的 `ModelContextProtocol` 都升到 2.4.0。只编译是全绿的，而这恰恰是必须真跑一遍的理由：**2.4 把 stdio 传输的日志提到了 Information 级，而 Console 提供程序会把低于 stderr 阈值的日志写到 stdout**——客户端收到的会是被 `info: ...` 插进中间的 JSON-RPC 流，直接解析失败。
+
+- `RimworldLogServer` 与 `RimworldLoadoutServer` 原本是 `LogToStandardErrorThreshold = Warning`，在这个场景里是错的值：警告进 stderr，其余（包括新增的传输日志）全进 stdout。两者现改为 `Trace`，所有日志一律进 stderr，stdout 只剩协议流量。
+- 用真实 stdio 逐个驱动验证：`initialize` → `tools/call` 跑 `list_logs`、`list_mods`、`config`、`game_status`，返回均为纯 JSON；`list_mods` 一次解析 629 个模组（621 个启用）。
+- 如果你也基于这个 SDK 写服务：别让 Console 提供程序停在默认阈值。当 stdout 就是那条线时，`Trace` 是唯一安全值。
+
 ### 新增 — 游戏回路：启动、盯日志、给判决，外加下一个模组的骨架
 
 模组开发里最贵的不是写代码，是**为了确认改动有没有炸而反复启动游戏**。这一版用五个工具盖住了这条回路，以及下一个模组的起点。
