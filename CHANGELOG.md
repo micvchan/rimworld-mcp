@@ -4,6 +4,21 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — RimArcho coexistence, now enforced on the write path
+
+RimArcho runs its own MCP server over the same `ModsConfig.xml`. Until now the only defence was a note in an `environment` block: advice, not a guard — and wrong field names at that.
+
+- `sort_apply` now detects a config RimArcho manages (a `ModsConfig.xml.rimarcho.bak` beside it) and **declines to write**, returning `error: managed_by_rimarcho` with the backup path and two explicit options. `overrideRimArcho: true` writes anyway and returns `rimArchoWorkspaceStale: true`: RimArcho's workspace copy is now behind, so its next save restores the old ordering unless the config is reloaded inside it (TUI: `L`).
+- `check_load_order` returns an `authority` block — `defAndPatch` → RimArcho (it merges Defs and simulates `PatchOperation`s), `packageIdAndOrder` → here (inactive copies included). Putting the split in the result beats leaving an agent to compare two error counts that measure different things.
+- `sort_plan` still previews on a managed install and attaches `rimArchoNote`: the plan is valid, only the landing needs a decision.
+- Not done on purpose: `archo.exe` is not spawned and `archo.db` is not read. Wrapping a 61 MB binary would inherit behaviour that cannot be audited and lose the property that makes any of this citable as evidence.
+
+Verified against a live install with archo present: `sort_apply{confirm:true}` returned `managed_by_rimarcho` and left `ModsConfig.xml` at 24,724 B / `21:05:03` untouched; `check_load_order` returned `active: 620, errors: 4` with `authority`; `sort_plan` returned `beforeCount: 626, afterCount: 626, moveCount: 0` with `rimArchoNote`. The `overrideRimArcho` landing path is implemented but was not exercised — writing a load order nobody asked to change is not a test.
+
+### Fixed — `docs/external-tools` described RimArcho from memory
+
+The page claimed `sort_apply` returns `environment.archoManagesThisConfig: true` and that `list_mods` reports `archoPresent`. Neither field has ever existed in any version. The section now carries the real keys, the refusal, the division-of-labour table and the one-way reference grammar (`pkg:` portable, `#id` / `p:` / `log:E` not).
+
 ## [0.4.0] — 2026-12-01
 
 ### Changed — a published release is no longer overwritten

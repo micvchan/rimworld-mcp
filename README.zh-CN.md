@@ -179,7 +179,9 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 
 - `rimworld-log` 会把 `<root>/<版本>-SaveData` 下的 `ArchoMonitor.log` / `ArchoMonitor-prev.log` 也算作候选日志（`kind: archomonitor`），RimArcho 录的会话不用手动复制就能分析
 - `rimworld-loadout` 的 `check_load_order` 会返回一个 `environment` 块：RimArcho 是否安装、这份 `ModsConfig.xml` 是否由它管理（存在 `ModsConfig.xml.rimarcho.bak` 即视为管理过），并给出明确提示——它下次 save / launch 会用自己的列表覆盖这里写入的顺序
-- `sort_plan` / `sort_apply` 照常可用，但冲突会在动手前说出来，而不是事后才发现
+- `sort_plan` / `sort_apply` 照常可用，但冲突会在动手前说出来：`sort_apply` 遇到它管理的配置**默认不写**，返回 `error: managed_by_rimarcho` 并附备份路径与两条出路。传 `overrideRimArcho: true` 才真写，写成功返回 `rimArchoWorkspaceStale: true`——意思是「去 RimArcho 里重新载入这份配置（TUI 按 `L`），否则它下次 save 会把旧副本放回去」。`sort_plan` 照常预演并附 `rimArchoNote`
+- `check_load_order` 返回 `authority`，把分工写进结果：Def / Patch / Harmony / 日志归因 → RimArcho；`packageId` 撞车与排序（含未启用副本）→ 这边。两边的错误计数数的不是同一样东西，本来就不该相等
+- 不互相包：谁也不把谁当子进程跑，也不读 `archo.db`。引用只有 `pkg:<packageId>` 能单向搬（去掉前缀即可），`#id`、`p:`、`log:E` 是 RimArcho 自己的 id
 
 ## 与 RimworldDataServer 搭配
 

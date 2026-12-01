@@ -94,6 +94,15 @@ internal static class LoadoutTools
             warnings = issues.Count(i => i.Severity == "warning"),
             byCode,
             environment = RimArcho.Describe(Root(root), version),
+            // 两个工具都会报"装了但没启用""缺依赖"。RimArcho 会真的合并 Def、模拟 PatchOperation，
+            // 所以它报的 Def/Patch 级结论比这里的更细；这里只保证 packageId 与排序约束这一层。
+            authority = RimArcho.ManagesModsConfig(Root(root), version)
+                ? new
+                {
+                    defAndPatch = "RimArcho 的 problems —— 它合并 Def、模拟 PatchOperations，比这里细",
+                    packageIdAndOrder = "本工具 —— check_shadow 覆盖未启用副本，RimArcho 的 problems 不看这一层"
+                }
+                : null,
             issues = issues.Take(top).Select(i => new
             {
                 severity = i.Severity,
@@ -253,6 +262,9 @@ internal static class LoadoutTools
                 warnings = string.IsNullOrWhiteSpace(run.Warnings) ? null : run.Warnings,
                 durationMs = run.DurationMs,
                 environment = RimArcho.Describe(r, version),
+                rimArchoNote = RimArcho.ManagesModsConfig(r, version)
+                    ? "预演结果本身有效，但 ModsConfig 由 RimArcho 管理：真要落盘，先决定用 archo sort + save，还是 sort_apply 里加 overrideRimArcho=true 并在 RimArcho 里按 L 读回。"
+                    : null,
                 note = "这是副本上的预演结果，真实 ModsConfig 未被修改"
             });
         }
@@ -263,12 +275,13 @@ internal static class LoadoutTools
     }
 
     [McpServerTool(Name = "sort_apply", Idempotent = false),
-     Description("把 RimDoctorAutoSort.ps1 -Apply 真正套用到 ModsConfig.xml（脚本自己会备份并读回校验；游戏在跑时会拒绝写入）。必须显式传 confirm=true 才会执行。返回是否写入成功、备份路径、搬动条数与脚本输出尾部。")]
+     Description("把 RimDoctorAutoSort.ps1 -Apply 真正套用到 ModsConfig.xml（脚本自己会备份并读回校验；游戏在跑时会拒绝写入）。必须显式传 confirm=true 才会执行。RimArcho 也写这份配置时默认拒绝，要传 overrideRimArcho=true。返回是否写入成功、备份路径、搬动条数与脚本输出尾部。")]
     public static string SortApply(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("必须显式传 true 才执行写操作")] bool confirm = false,
         [Description("用旧的 tier 大重排模式，默认 false")] bool tiered = false,
         [Description("游戏在运行时也强制写入，默认 false（不建议）")] bool force = false,
+        [Description("RimArcho 管理这份 ModsConfig 时也照写，默认 false；写完要在 RimArcho 里重新读取配置")] bool overrideRimArcho = false,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         if (!confirm)
@@ -280,6 +293,23 @@ internal static class LoadoutTools
 
         var r = Root(root);
         var cat = LoadoutCatalog.Build(r, version, force: true);
+
+        // RimArcho 有两个工具（edit_loadout / save_loadout）会写同一个文件，而且它写的是自己的
+        // workspace 副本。这里默认让路，把"谁来排"这个决定交回调用方，而不是两个工具轮流覆盖。
+        if (RimArcho.ManagesModsConfig(r, version) && !overrideRimArcho)
+            return Json(new
+            {
+                error = "managed_by_rimarcho",
+                backup = RimArcho.BackupPath(r, version),
+                message = RimArcho.ConflictSummary,
+                options = new[]
+                {
+                    "用它排：archo sort 之后再 archo save（顺序、依赖、备份都在它那边算，我们只读结果）",
+                    "确实要在这里写：传 confirm=true + overrideRimArcho=true；写完后在 RimArcho 里重新载入这份 ModsConfig（TUI 里按 L），否则它下一次 save 会覆盖"
+                },
+                environment = RimArcho.Describe(r, version)
+            });
+
         var before = cat.ActiveIds.ToList();
         var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: true, tiered: tiered, saveBaseline: false, force: force);
         var after = LoadoutCatalog.ReadActiveIds(cat.ModsConfigPath, out _);
@@ -297,6 +327,9 @@ internal static class LoadoutTools
             beforeCount = before.Count,
             afterCount = after.Count,
             changedPositions = moves,
+            // 覆盖写之后 RimArcho 的副本一定过期了：要么它下次 save 覆盖我们，要么用户按 L 读回我们。
+            rimArchoWorkspaceStale = RimArcho.ManagesModsConfig(r, version),
+            environment = RimArcho.Describe(r, version),
             stdoutTail = Tail(run.StdOut, 25),
             stderr = string.IsNullOrWhiteSpace(run.StdErr) ? null : Tail(run.StdErr, 10),
             durationMs = run.DurationMs

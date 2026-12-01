@@ -20,17 +20,44 @@ Anything that writes either file can make a tool's report stale. The tools here 
 
 ## RimArcho
 
-A mod manager / save manager distributed outside Steam. It keeps its own database rather than editing `ModsConfig.xml` on every click.
+A mod manager / save manager distributed outside Steam, with a CLI, a TUI, and its own MCP server (`archo mcp`, stdio). It keeps its own database rather than editing `ModsConfig.xml` on every click, and it considers itself the owner of the active mod list.
 
 | | |
 | --- | --- |
-| state | `%APPDATA%\RimArcho\archo.db` (SQLite) |
-| authority | it considers itself the owner of the active mod list |
-| how to tell it is installed | `list_mods` returns an `environment` block with `archoPresent` |
+| state | `%APPDATA%\RimArcho\` — `archo.db` (SQLite), `backups\saves\`, `cache\source\<dll hash>\` |
+| the only game file it writes | `<version>-SaveData\Config\ModsConfig.xml`, when you save inside RimArcho; the previous copy stays as `ModsConfig.xml.rimarcho.bak` |
+| how these servers detect it | `environment` block on `check_load_order` / `sort_plan` / `sort_apply`: `installed`, `dataDir`, `modsConfigManaged`, `backup` |
 
-**The one thing to know:** RimArcho writes `ModsConfig.xml` on its own schedule, typically when you close the game from its launcher. If you sort the load order with `sort_apply` and then start the game through RimArcho, your ordering can be replaced by its stored ordering before the game ever reads the file.
+**The one thing to know:** RimArcho edits a workspace copy and writes `ModsConfig.xml` on its own schedule — typically when you close the game from its launcher. An ordering written here survives only until its next save, which replaces the file with its stored list; and because it is editing a copy it read earlier, that save also throws away anything it did not read back.
 
-The tools report this rather than fight it — `sort_apply` returns `environment.archoManagesThisConfig: true` when it detects the database, meaning "this ordering will survive until RimArcho next saves". If you want your order to be the one that sticks, make the change inside RimArcho, or remove the game from its management first.
+So the write path declines by default. On a managed config, `sort_apply` returns `error: managed_by_rimarcho` together with the backup path and two options: sort inside RimArcho (`archo sort` then `archo save`), or pass `overrideRimArcho: true` and reload the config inside RimArcho afterwards (press `L` in the TUI) so its workspace stops being stale. A write that goes through that way returns `rimArchoWorkspaceStale: true`, saying the same thing in the result. `sort_plan` still previews normally and attaches `rimArchoNote`.
+
+### Which server answers which question
+
+Both sides expose diagnostics, and the natural impulse is to ask both and compare the counts. Don't — they count different things.
+
+| Question | Ask |
+| --- | --- |
+| is this mod a copy of another one, what changed between versions | RimArcho (`find_mods`, `get_mod`, `list_changes`) |
+| which Def does this mod add, did a patch find its target, is a Harmony patch live | RimArcho (`get_def`, `get_patches`, `get_harmony`, `explain_relation`) |
+| what do the errors in `Player.log` belong to | RimArcho (`analyze_log`) |
+| read me that decompiled method | RimArcho (`read_source`) |
+| the same `packageId` in two places, one of them not enabled | **these servers** — `check_shadow`; RimArcho's `problems` does not look at inactive copies |
+| did a DLL change since it was last verified | **these servers** — `check_fingerprint` |
+| will this save load against the current list | **these servers** — `check_save` |
+| start / watch / stop the game, smoke test, scaffold a mod, compile | **these servers** — `rimworld-build` |
+
+`check_load_order` repeats that split in a field so an agent reading a result does not have to know it in advance: `authority.defAndPatch` → RimArcho (it merges Defs and simulates `PatchOperation`s), `authority.packageIdAndOrder` → here (shadow copies included).
+
+A number that looks like a disagreement usually is not one. RimArcho's `problems` counts missing or inactive dependencies, missing Def parents, abstract collisions, patch misses and log-derived items; `check_load_order` counts only `packageId` uniqueness and ordering constraints. "7 errors" and "4 errors" can both be true of the same install.
+
+### What is deliberately not done
+
+- **No wrapping `archo.exe`.** Same reason as everything else on this page: a tool that shells out to a 61 MB binary whose behaviour is not auditable elsewhere cannot present the result as evidence. The two run side by side; neither drives the other.
+- **No reading `archo.db`.** It is an internal SQLite schema, not an interface. The only stable entry point to it is `archo` itself.
+- **References only travel one way.** `pkg:<packageId>` is portable — drop the prefix and it is a packageId these servers understand. `#<4 letters>`, `p:<6 hex>` and `log:E3` are RimArcho's own ids; resolving them needs its database, so ask RimArcho to expand them.
+
+The reverse direction is cheaper: everything here keys on `packageId`, so paste a `pkg:` reference into any tool on this site and only the prefix needs removing.
 
 ## Steam Workshop
 

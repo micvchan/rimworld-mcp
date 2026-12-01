@@ -20,17 +20,42 @@ title: 外部程序
 
 ## RimArcho
 
-一个在 Steam 之外分发的模组／存档管理器。它维护自己的数据库，而不是每次点击都去改 `ModsConfig.xml`。
+一个在 Steam 之外分发的模组／存档管理器，有 CLI、TUI，也自带 MCP server（`archo mcp`，stdio）。它维护自己的数据库，而不是每次点击都去改 `ModsConfig.xml`，并且认为自己是启用列表的持有者。
 
 | | |
 | --- | --- |
-| 状态文件 | `%APPDATA%\RimArcho\archo.db`（SQLite） |
-| 权威性 | 它认为自己是启用列表的持有者 |
-| 怎么知道装了 | `list_mods` 会返回带 `archoPresent` 的 `environment` 块 |
+| 状态 | `%APPDATA%\RimArcho\` —— `archo.db`（SQLite）、`backups\saves\`、`cache\source\<dll hash>\` |
+| 它唯一会写的游戏文件 | `<版本>-SaveData\Config\ModsConfig.xml`，时机是你在 RimArcho 里保存；上一份留在 `ModsConfig.xml.rimarcho.bak` |
+| 这几个工具怎么发现它 | `check_load_order` / `sort_plan` / `sort_apply` 返回的 `environment` 块：`installed`、`dataDir`、`modsConfigManaged`、`backup` |
 
-**唯一必须知道的一件事：** RimArcho 会按它自己的时机写 `ModsConfig.xml`，通常是你从它的启动器关闭游戏那一刻。如果你用 `sort_apply` 排好顺序，然后通过 RimArcho 启动游戏，你的顺序可能在游戏读到文件之前就被它存的顺序替换掉。
+**唯一必须知道的一件事：** RimArcho 编辑的是自己的 workspace 副本，按它自己的时机落盘——通常是你从它的启动器关游戏那一刻。在这里排好的顺序只能撑到它下次保存：那次保存会用它存的列表替换整个文件，而且因为它改的是早先读进内存的副本，你后来写进去的东西它并不知道。
 
-工具的做法是报告而不是对抗——检测到数据库时，`sort_apply` 会返回 `environment.archoManagesThisConfig: true`，意思是「这个顺序能撑到 RimArcho 下次保存」。想让你的顺序真正留下来，就在 RimArcho 里改，先把游戏从它的管理里移出去。
+所以写路径默认拒绝。遇到它管理的配置，`sort_apply` 返回 `error: managed_by_rimarcho`，附上备份路径与两条出路：用 RimArcho 自己排（`archo sort` 再 `archo save`），或者传 `overrideRimArcho: true`，写完之后在 RimArcho 里重新载入这份配置（TUI 里按 `L`），让它那份副本别继续过期。走覆盖这条路写成功时，结果里带 `rimArchoWorkspaceStale: true`，说的还是同一件事。`sort_plan` 照常预演，另外附一句 `rimArchoNote`。
+
+### 哪个 server 答哪类问题
+
+两边都出诊断，最自然的冲动是两边都问、然后比数字。别比——它们数的不是同一样东西。
+
+| 问题 | 问谁 |
+| --- | --- |
+| 这个模组是不是另一份的副本、版本之间改了什么 | RimArcho（`find_mods`、`get_mod`、`list_changes`） |
+| 这个模组加了哪些 Def、patch 有没有命中、某条 Harmony 补丁在不在 | RimArcho（`get_def`、`get_patches`、`get_harmony`、`explain_relation`） |
+| `Player.log` 里那些报错归谁 | RimArcho（`analyze_log`） |
+| 把这个方法反编译给我看 | RimArcho（`read_source`） |
+| 同一个 `packageId` 在两处、其中一份还没启用 | **这几个工具** —— `check_shadow`；RimArcho 的 `problems` 不看未启用的副本 |
+| DLL 从上次验证到现在有没有变 | **这几个工具** —— `check_fingerprint` |
+| 这份存档配当前列表能不能载入 | **这几个工具** —— `check_save` |
+| 启动／盯／停游戏、冒烟测试、建模组骨架、编译 | **这几个工具** —— `rimworld-build` |
+
+`check_load_order` 把这条分工写进了一个字段，读结果的 agent 不用事先知道：`authority.defAndPatch` → RimArcho（它合并 Def、模拟 `PatchOperation`），`authority.packageIdAndOrder` → 这里（含副本层）。
+
+看着像矛盾的数字，通常不是矛盾。RimArcho 的 `problems` 数的是缺依赖／未启用依赖、Def 父级缺失、abstract 撞名、patch 没命中以及日志里推导出来的条目；`check_load_order` 只数 `packageId` 唯一性和排序约束。「7 个错误」和「4 个错误」对同一套安装可以同时成立。
+
+### 几件刻意不做的事
+
+- **不包 `archo.exe`。** 理由和这一页其他部分一样：一个把 61 MB 二进制当子进程调、而那个二进制内部行为无从审计的工具，它的输出不能再当证据用。两边并排跑，谁也不驱动谁。
+- **不读 `archo.db`。** 那是内部 SQLite 结构，不是接口。唯一稳定的入口是 `archo` 自己。
+- **引用只能单向搬。** `pkg:<packageId>` 可以直接搬——去掉前缀就是这几个工具认识的 packageId；`#<4 字母>`、`p:<6 位>`、`log:E3` 是 RimArcho 自己的 id，解析要它的库，只能让它自己展开。
 
 ## Steam 工坊
 

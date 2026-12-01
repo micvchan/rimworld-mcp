@@ -181,7 +181,9 @@ RimArcho is a separate mod-manager CLI with its own MCP server. Nothing here mod
 
 - `rimworld-log` also picks up `ArchoMonitor.log` / `ArchoMonitor-prev.log` from `<root>/<version>-SaveData`, so a session recorded by RimArcho can be analyzed without copying files (`kind: archomonitor`)
 - `rimworld-loadout` reports an `environment` block: whether RimArcho is installed, whether this `ModsConfig.xml` is managed by it (presence of `ModsConfig.xml.rimarcho.bak`), and a plain warning that RimArcho's next save/launch will overwrite the ordering written here
-- `sort_plan` / `sort_apply` still work, but the conflict is surfaced first rather than discovered later
+- `sort_apply` acts on that warning: on a managed config it refuses to write and returns `error: managed_by_rimarcho` with the backup path and two options. `overrideRimArcho: true` writes anyway and reports `rimArchoWorkspaceStale: true`, which means "reload the config inside RimArcho (press `L` in its TUI) or its next save puts the old copy back". `sort_plan` keeps previewing and attaches `rimArchoNote`
+- `check_load_order` returns `authority`, saying which side owns which question: Def/patch/Harmony/log attribution → RimArcho; `packageId` collisions and ordering (including inactive copies) → here. The two servers' error counts measure different things and are not meant to agree
+- no wrapping: neither side runs the other as a subprocess, and `archo.db` is not read. `pkg:<packageId>` references travel in one direction (drop the prefix); `#id`, `p:` and `log:E` are RimArcho's own ids
 
 ## Pairing with RimworldDataServer
 

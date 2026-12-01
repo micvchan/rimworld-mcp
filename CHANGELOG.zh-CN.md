@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+### 新增 — 与 RimArcho 共存，这次在写路径上真的拦住了
+
+RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前唯一的防线是 `environment` 块里的一句话——那是建议，不是拦截，而且字段名还写错了。
+
+- `sort_apply` 现在会识别「这份配置由 RimArcho 管理」（旁边有 `ModsConfig.xml.rimarcho.bak`）并**拒绝写入**，返回 `error: managed_by_rimarcho`，附备份路径与两条明确出路。传 `overrideRimArcho: true` 才真写，并返回 `rimArchoWorkspaceStale: true`：它那份 workspace 副本已经落后，除非你去 RimArcho 里重新载入（TUI 按 `L`），它下次 save 会把旧顺序放回来。
+- `check_load_order` 返回 `authority`：`defAndPatch` → RimArcho（它合并 Def、模拟 `PatchOperation`），`packageIdAndOrder` → 这边（含未启用副本）。把分工写进结果，好过让 agent 自己拿两边的错误数去比——那两样数的不是同一件事。
+- `sort_plan` 照常在受管的安装上预演，并附 `rimArchoNote`：方案本身有效，只是落盘前要选一条路。
+- 刻意不做的：不拉起 `archo.exe`，不读 `archo.db`。包一个 61 MB 的二进制，等于继承一份无从审计的行为，还丢掉「这个工具只读文件」这条让它能被当证据的性质。
+
+实测（本机确实装着 archo）：`sort_apply{confirm:true}` 返回 `managed_by_rimarcho`，`ModsConfig.xml` 仍是 24,724 B / `21:05:03` 未被改动；`check_load_order` 返回 `active: 620, errors: 4` 并带 `authority`；`sort_plan` 返回 `beforeCount: 626, afterCount: 626, moveCount: 0` 并带 `rimArchoNote`。`overrideRimArcho` 的落盘路径已实现但没实跑——去改一份没人要求改的加载顺序，不叫测试。
+
+### 修正 — `docs/external-tools` 之前是凭记忆写的 RimArcho
+
+那一页写着 `sort_apply` 会返回 `environment.archoManagesThisConfig: true`、`list_mods` 会报 `archoPresent`。这两个字段在任何版本里都不存在。现在这一段改成真实字段名、拒绝写入的行为、分工表和单向的引用语法（`pkg:` 可搬，`#id` / `p:` / `log:E` 不行）。
+
 ## [0.4.0] — 2026-12-01
 
 ### 变更 — 已发布的 release 不再被覆盖

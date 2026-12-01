@@ -20,6 +20,13 @@ internal static class RimArcho
     public static bool ManagesModsConfig(string root, string version) =>
         System.IO.File.Exists(BackupPath(root, version));
 
+    /// <summary>两边都会写同一个 ModsConfig.xml，但 RimArcho 编辑的是它自己的一份 workspace 副本，
+    /// 只在 save 时才落盘。所以我们写进去的顺序会让它的副本变成过期版本，它下一次 save 就按旧列表覆盖回来 ——
+    /// 这不是 bug，是两个工具对同一个文件的所有权没有约定。写之前先问一句，比事后解释便宜。</summary>
+    public static string ConflictSummary =>
+        "RimArcho 也管这份 ModsConfig（备份 ModsConfig.xml.rimarcho.bak 在同一个目录）。它编辑的是自己的 workspace 副本，" +
+        "只在 archo save 时落盘。我们直接写会让那份副本过期，RimArcho 下一次 save 会按它自己的列表覆盖回来。";
+
     public static object Describe(string root, string version)
     {
         var backup = BackupPath(root, version);

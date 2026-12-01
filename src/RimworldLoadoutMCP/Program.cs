@@ -33,6 +33,12 @@ public static class Program
         - 排序脚本默认「基线最小位移」；tiered=true 才会大搬家，请谨慎。
         - 读操作没有副作用；写操作（sort_apply / save_baseline）一律要确认参数。
         - 这些工具能报告撞车与内容变化，但拦不住模组运行，也证明不了模组干净——它们不做程序集加载，只读 About.xml 与文件哈希。
+
+        RimArcho 共存（机器上装了 archo 时）：
+        - 两边共用 <root>\<version>-SaveData\Config\ModsConfig.xml。archo 编辑自己的 workspace 副本，只在 archo save / 从它启动器关游戏时落盘，并在同目录留 ModsConfig.xml.rimarcho.bak。
+        - sort_apply 发现这份配置由它管理（存在那个 .bak）时默认不写，返回 error=managed_by_rimarcho 并给出两条出路；确实要在这里写就传 overrideRimArcho=true，写完后让用户在 RimArcho 里重新载入（TUI 按 L），否则它下次 save 会拿旧副本覆盖回去。成功覆盖写入会返回 rimArchoWorkspaceStale=true 提示同一件事。
+        - 分工：Def 合并 / Patch 模拟 / Harmony / 从 Player.log 归因 / 反编译读源码 归 archo；packageId 顶替（含未启用副本）/ 内容指纹 / 存档兼容 / 启动与冒烟 归这里。check_load_order 的 authority 字段就写这条分工。两边的「问题数」不是同一把尺子，不要互相换算或当成矛盾。
+        - 引用语法只有单向可移植：archo 的 pkg:<packageId> 去掉前缀就是这里的 packageId；#<4 字母>、p:<6 位>、log:E3 是 archo 内部 id，这里解析不了，需要时让 archo 自己展开。
         """;
 
     public static async Task Main(string[] args)
