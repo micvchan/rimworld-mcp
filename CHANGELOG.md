@@ -4,6 +4,13 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — a wiki sidebar, generated instead of typed
+
+Twenty-four pages with only the Home table to navigate them is a reading problem on a phone.
+
+- `publish-wiki.ps1` now also writes `_Sidebar.md`, which GitHub renders down the left of every wiki page: English list, Chinese list, then the repo/issues/releases links. The page names come from the same `$map` that publishes the pages, so renaming a page can no longer leave a dead link behind — an unmapped source file throws instead of silently producing one.
+- Sidebar is deliberately flat: eleven entries per language, no nesting, because the wiki column is about 200 px wide.
+
 ### Added — the data side is named, and the handoff is written down
 
 The toolkit had never said out loud that [RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) is the other half rather than a competitor. Verified against a local clone of `afbqwer/RimworldDataMCP` (14 tools, .NET 10, `defdb.db` cache) before writing a word of it.

@@ -74,6 +74,60 @@ foreach ($src in $map.Keys) {
     $written++
 }
 
+# --- sidebar -------------------------------------------------------------
+# GitHub renders _Sidebar.md down the left side of every wiki page. It is
+# generated from $map rather than typed by hand, so a renamed page cannot
+# leave a dead link behind; an unknown source file fails loudly instead.
+function WikiPage([string]$src) {
+    if (-not $map.Contains($src)) { throw "侧边栏引用了未映射的页面: $src" }
+    return [IO.Path]::GetFileNameWithoutExtension($map[$src])
+}
+
+$en = @(
+    @('getting-started.md',          'Getting started'),
+    @('troubleshooting.md',          'Troubleshooting'),
+    @('cookbook.md',                 'Cookbook'),
+    @('compatibility-layer.md',      'Compatibility layer'),
+    @('compat-mods.md',              'Compatible mods'),
+    @('external-tools.md',           'External tools'),
+    @('rimworlddataserver.md',       'Pairing with RimworldDataServer'),
+    @('security.md',                 'Security model'),
+    @('faq.md',                      'FAQ'),
+    @('ai-collaboration.md',         'AI collaboration'),
+    @('issue-triage.md',             'Issue triage')
+)
+$zh = @(
+    @('getting-started-zh.md',       '安装与连接'),
+    @('troubleshooting-zh.md',       '排障'),
+    @('cookbook-zh.md',              '配方集'),
+    @('compatibility-layer-zh.md',   '兼容层'),
+    @('compat-mods-zh.md',           '兼容模组分类'),
+    @('external-tools-zh.md',        '外部程序'),
+    @('rimworlddataserver-zh.md',    '与 RimworldDataServer 搭配'),
+    @('security-zh.md',              '安全模型'),
+    @('faq-zh.md',                   '常见问答'),
+    @('ai-collaboration-zh.md',      'AI 协同说明'),
+    @('issue-triage-zh.md',          'Issue 处理规范')
+)
+
+$sb = [System.Collections.Generic.List[string]]::new()
+$sb.Add('**RimWorld MCP Toolkit**')
+$sb.Add('')
+$sb.Add(('[Home](' + (WikiPage 'index.md') + ') · [中文首页](' + (WikiPage 'index-zh.md') + ')'))
+$sb.Add('')
+$sb.Add('[Repository](https://github.com/micvchan/rimworld-mcp) · [Issues](https://github.com/micvchan/rimworld-mcp/issues) · [Releases](https://github.com/micvchan/rimworld-mcp/releases)')
+$sb.Add('')
+$sb.Add('**English**')
+foreach ($e in $en) { $sb.Add(('- [' + $e[1] + '](' + (WikiPage $e[0]) + ')')) }
+$sb.Add('')
+$sb.Add('**中文**')
+foreach ($e in $zh) { $sb.Add(('- [' + $e[1] + '](' + (WikiPage $e[0]) + ')')) }
+$sb.Add('')
+$sb.Add('AI-assisted project. Every page exists in both languages; the `-zh` suffix is the Chinese one.')
+
+Set-Content -LiteralPath (Join-Path $wiki '_Sidebar.md') -Value ($sb -join "`n") -Encoding UTF8
+$written++
+
 Push-Location $wiki
 try {
     # A fresh clone into %TEMP% does not inherit any identity; set it locally
