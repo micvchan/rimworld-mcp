@@ -1,0 +1,8 @@
+title: RimWorld MCP Toolkit
+description: Three MCP servers that turn RimWorld mod troubleshooting into tool calls — read logs, audit loadouts, build mods, check APIs.
+theme: jekyll-theme-cayman
+show_downloads: true
+lang: en
+
+# Keep the site small and honest: no analytics, no tracking, no external widgets.
+plugins: []
