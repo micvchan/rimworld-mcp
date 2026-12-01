@@ -4,6 +4,14 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Changed — a published release is no longer overwritten
+
+`softprops/action-gh-release` re-uploads whatever it is pointed at, so re-running the release workflow against an existing tag replaced that release's zip in place. It happened to v0.3.0: published at 07:12, asset rewritten at 08:33 by a verification run. Anyone holding the first zip could no longer match it against the page — and because that run built the default branch instead of the tag, the replacement was never the tag's code either.
+
+The workflow now inspects the release first: build, compute SHA-256, write the digest into the release body, then either publish a new release, fill one that has no asset, or stop and print both digests side by side. Overwriting takes an explicit `mode=replace`. `actions/checkout` is pinned to the tag being released, so the asset always comes from the tree the tag points at; the notes generator is fetched from the default branch because older tags predate it.
+
+Verified: a dispatch run against v0.3.0 in the default mode left the published digest at `sha256:f2409f9d…` untouched while reporting this build as `775d5e53…`. They differ, and that is precisely the case that used to overwrite in silence.
+
 ### Added — two checks for the supply chain: packageId collisions, and a fingerprint ledger
 
 The attack this addresses is not exotic. A mod declares someone else's `packageId`, sits in `Mods` un-enabled, and the game — which resolves ids, not "the mod you ticked" — loads whichever folder it enumerates first. In May 2026 two workshop mods were caught doing a variant of this to ship malware, and the official advice was to delete them, verify files, scan.
@@ -174,3 +182,4 @@ First public release. Three MCP servers, 20 tools.
 
 [Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
+

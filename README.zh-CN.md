@@ -222,8 +222,9 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 
 `CHANGELOG.md` 英文，`CHANGELOG.zh-CN.md` 中文。一个版本一条：加了什么、修了什么，以及——在关键处——为什么原来的行为是错的。
 
-下载页上的发布说明由 `make-release-notes.ps1` 从这两个文件生成，所以一个 release 会用中英两种语言说清改了什么，而不是一个只有压缩包的空页面。
+下载页上的发布说明由 `make-release-notes.ps1` 从这两个文件生成，所以一个 release 会用中英两种语言说清改了什么，而不是一个只有压缩包的空页面。页面同时给出压缩包的 SHA-256；已发布的 release 按不可变处理——对已有 tag 重跑工作流只会构建、并列出前后两个校验值，然后停下。要覆盖得显式传 `mode=replace`。
 
 ## License
 
 MIT，见 `LICENSE`。作者：micvchan。
+

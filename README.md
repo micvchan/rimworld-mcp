@@ -224,10 +224,11 @@ You have to supply the following yourself:
 
 `CHANGELOG.md` in English, `CHANGELOG.zh-CN.md` in Chinese. One entry per version: what was added, what was fixed, and — where it matters — why the old behaviour was wrong.
 
-The release notes on the download page are generated from these two files by `make-release-notes.ps1`, so a release says what changed in both languages instead of being an empty page with a zip on it.
+The release notes on the download page are generated from these two files by `make-release-notes.ps1`, so a release says what changed in both languages instead of being an empty page with a zip on it. The page also carries the zip's SHA-256, and a published release is treated as immutable: re-running the workflow against an existing tag builds, prints both digests and stops. Overwriting needs `mode=replace`.
 
 ## License
 
 MIT, see `LICENSE`. Author: micvchan.
 
 中文说明见 [README.zh-CN.md](README.zh-CN.md).
+
