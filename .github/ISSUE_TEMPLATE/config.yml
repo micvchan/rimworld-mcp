@@ -6,3 +6,6 @@ contact_links:
   - name: How the static check decides what is broken
     url: https://github.com/micvchan/rimworld-mcp#how-deep-the-static-check-goes
     about: Read this before reporting a false positive — the known limits are listed too.
+  - name: How this project is built (AI collaboration)
+    url: https://github.com/micvchan/rimworld-mcp/wiki/AI-Collaboration
+    about: Who decides, who writes, who verifies — and what that means for the issue you are about to file.

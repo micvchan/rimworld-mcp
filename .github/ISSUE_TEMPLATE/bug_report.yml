@@ -9,6 +9,10 @@ body:
         Before filing: run `config` on `rimworld-build` and paste the output below.
         Most "it cannot find my mods" reports are a path problem, and `config` shows it immediately.
 
+        This project is developed jointly with an AI assistant, and issues are read and triaged with it.
+        A reply may be drafted by the assistant and confirmed by the maintainer before it is posted —
+        see [Built with AI](https://github.com/micvchan/rimworld-mcp/blob/master/docs/ai-collaboration.md).
+
   - type: dropdown
     id: server
     attributes:

@@ -9,6 +9,9 @@ body:
         提问题前，先在 `rimworld-build` 上调一次 `config`，把输出贴到下面。
         绝大多数「找不到模组」都是路径问题，`config` 一眼就能看出来。
 
+        这个项目由 AI 助手协同开发，issue 也是与它一起分诊的。回复可能由助手起草、维护者确认后再发出——
+        见 [AI 协同说明](https://github.com/micvchan/rimworld-mcp/blob/master/docs/ai-collaboration-zh.md)。
+
   - type: dropdown
     id: server
     attributes:
