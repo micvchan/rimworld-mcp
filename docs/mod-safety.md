@@ -1,0 +1,54 @@
+---
+layout: default
+title: Mod safety
+---
+
+**English** | [中文](mod-safety-zh.md)
+
+A mod can be malicious in a way no load-order checker notices: it can claim someone else's packageId, sit in your `Mods` folder un-enabled, and still be the copy the game reads. This page is about the two tools that look for that, and about what they cannot see.
+
+## The shape of the problem
+
+RimWorld does not load "the mod you ticked". It reads `ModsConfig.xml`, which is a list of **packageIds**, then walks the `Mods` folder and loads the first folder whose `About.xml` declares that id.
+
+Two consequences:
+
+- **A duplicate does not need to be enabled.** Subscribing is enough to put a folder in your `Mods` directory (as a Steam junction). If its packageId collides with something you do use, the game may resolve the id to the wrong folder.
+- **Which copy wins is an enumeration-order accident.** Nothing in the UI shows you which one was read.
+
+In May 2026 two workshop mods were caught doing exactly this class of thing: stolen from other creators, modified to download malware, with the official Discord telling users to delete them, verify files and scan. This is not hypothetical, and it is not fixed by being careful about which mods you tick.
+
+## `check_shadow`
+
+Groups every discovered mod by packageId and reports the groups with more than one member — **including the copies you never enabled**, which is the part a normal modlist view cannot show you.
+
+Each group carries three pieces of corroborating evidence:
+
+| signal | what it means |
+| --- | --- |
+| `enumerationIndex` | the order this machine sees the folders in — the same order the game walks. The low index is the dangerous one. |
+| `publishedFileId` vs folder | workshop mods declare their own Steam id in `About.xml`. A mismatch means this copy was repackaged under a different id — the usual shape of a re-uploaded, stolen mod. |
+| steam + local copies side by side | keeping a local copy of a mod you also subscribe to is the most common innocent cause of a collision, and it hides the malicious case among the noise. |
+
+Risk is `high` when the id is actually enabled or a workshop id does not match, `medium` when the colliding copies are all currently disabled — that becomes `high` the moment one is ticked.
+
+It also lists packageIds that do not look like packageIds: no dot, characters outside `[a-z0-9._-]`, or absurdly long ones that truncate in the UI.
+
+## `check_fingerprint`
+
+`check_shadow` catches collisions that exist *right now*. `check_fingerprint` catches change over time: it remembers what each enabled mod's DLLs looked like on the day you verified a save, and tells you what is different.
+
+- The ledger is written by `save_baseline` — the same guarded call you already use to record "this load order loads". Recording a baseline without having loaded a save is refused, and that is the point: a fingerprint is only meaningful for a state you actually validated.
+- Comparison is cheap by design: file count, total bytes, newest timestamp. Only when one of those moves does it read and hash the DLLs, so a clean check is a directory walk, not 270 MB of SHA-256.
+- Four kinds of change are reported: `changed` (same folder, different DLL bytes), `shadow` (a packageId that already had a copy gained another one), `repackaged` (a folder that used to be mod A is now mod B), and `gone` (the folder or the id disappeared).
+
+If you have no ledger yet and just want a starting point, `check_fingerprint` with `seed: true` snapshots the current state. That snapshot says "this is what it looks like now" — it does **not** say "this is clean". Clean is what `scan_mod` in `rimworld-build` is for.
+
+## What this cannot do
+
+- **It cannot stop a mod from running.** The DLL executes when the game loads it; nothing here has a hook into assembly loading.
+- **It cannot prove a mod is clean.** `check_fingerprint` compares against a state you once accepted; if that state was already compromised, it will keep saying "consistent". Static scanning finds shapes, not intent.
+- **It cannot see what a mod downloads at runtime.** A clean-looking DLL that fetches a payload later is out of reach of any offline check.
+- **It cannot fix the ambiguity, only report it.** When two folders claim one id, delete one — the tool tells you which two, and that they collide, not which is safe.
+
+So the workflow it supports is: scan before enabling, fingerprint after verifying, re-check after every update. Order of operations matters more than any one check.

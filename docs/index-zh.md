@@ -23,6 +23,7 @@ title: RimWorld MCP 工具集
 | **[外部程序](external-tools-zh.md)** | RimArcho、工坊、反编译器——谁覆盖谁的文件，什么顺序 |
 | **[与 RimworldDataServer 搭配](rimworlddataserver-zh.md)** | 数据侧管什么、这边管什么、中间怎么交接 |
 | **[自动测试回路](testing-zh.md)** | 启动游戏、读日志增量、`pass` / `warn` / `fail_fast`，以及哪一段仍然要人来做 |
+| **[模组安全](mod-safety-zh.md)** | 会藏住盗用模组的 packageId 撞车，以及能发现 DLL 变动的指纹台账 |
 | **[安全模型](security-zh.md)** | 这些工具会执行什么、永远不执行什么、怎么在跑之前先看一个模组 |
 | **[FAQ](faq-zh.md)** | 它不做什么，以及为什么 |
 
@@ -31,7 +32,7 @@ title: RimWorld MCP 工具集
 | server | 工具数 | 用来干什么 |
 | --- | --- | --- |
 | `rimworld-log` | 5 | 十万行日志压成一条条可归因的错误签名，每条都点名背后的模组 |
-| `rimworld-loadout` | 11 | 模组清单、加载顺序体检、试跑排序、存档与清单比对、1.6 模组移植到 1.7、存档编码判定与明文导出 |
+| `rimworld-loadout` | 13 | 模组清单、加载顺序体检、packageId 撞车与内容变动检查、试跑排序、存档与清单比对、1.6 模组移植到 1.7、存档编码判定与明文导出 |
 | `rimworld-build` | 16 | 编译模组、静态验证 API、整机批量审计、跨工具归因、扫描可疑文件与脚本、启动与冒烟测试、生成模组骨架 |
 
 三者互相独立，装哪个都行。它们共享同一套路径约定和同一个 `_State` 缓存目录。

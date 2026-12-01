@@ -304,7 +304,7 @@ internal static class LoadoutTools
     }
 
     [McpServerTool(Name = "save_baseline", Idempotent = false),
-     Description("更新「已知可玩」基线文件（RimDoctorAutoSort.ps1 -SaveBaseline）。按项目规矩：必须先确认存档能正常载入才能更新基线，所以必须同时传 confirm=true 与 saveVerified=true，否则拒绝执行。")]
+     Description("更新「已知可玩」基线文件（RimDoctorAutoSort.ps1 -SaveBaseline），并顺手刷新内容指纹台账。按项目规矩：必须先确认存档能正常载入才能更新基线，所以必须同时传 confirm=true 与 saveVerified=true，否则拒绝执行。")]
     public static string SaveBaseline(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("必须显式传 true")] bool confirm = false,
@@ -323,17 +323,164 @@ internal static class LoadoutTools
         var r = Root(root);
         var cat = LoadoutCatalog.Build(r, version, force: true);
         var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: false, tiered: false, saveBaseline: true, force: true);
+        var saved = run.StdOut.Contains("基線") || run.StdOut.Contains("基线") || run.StdOut.Contains("baseline", StringComparison.OrdinalIgnoreCase);
+
+        // 基线成立的同时记一份内容指纹：以后哪个模组的 DLL 变了、或者同一个 packageId 冒出第二份，
+        // check_fingerprint 就能指出来。这一步是纯读取 + 写自己的状态文件，不动 ModsConfig。
+        string? fingerprint = null;
+        if (saved && run.ExitCode == 0)
+        {
+            try
+            {
+                var ledger = ModGuard.Capture(cat);
+                ModGuard.SaveLedger(r, version, ledger);
+                fingerprint = $"已记录 {ledger.Entries.Count} 个启用模组的内容指纹（{ledger.Entries.Sum(e => e.DllCount)} 个 DLL）";
+            }
+            catch (Exception ex)
+            {
+                fingerprint = "指纹记录失败：" + ex.Message;
+            }
+        }
 
         return Json(new
         {
             version,
             exitCode = run.ExitCode,
-            saved = run.StdOut.Contains("基線") || run.StdOut.Contains("基线") || run.StdOut.Contains("baseline", StringComparison.OrdinalIgnoreCase),
+            saved,
+            fingerprint,
             stdoutTail = Tail(run.StdOut, 20),
             stderr = string.IsNullOrWhiteSpace(run.StdErr) ? null : Tail(run.StdErr, 10),
             durationMs = run.DurationMs
         });
     }
+
+    [McpServerTool(Name = "check_shadow", ReadOnly = true, Idempotent = true),
+     Description("查 packageId 顶替（供应链攻击的入口）：列出所有共用同一个 packageId 的副本——包括没启用的那份，因为游戏按 packageId 找模组、按目录枚举顺序取第一个，未启用的副本也可能顶掉你要的那份。附带三个旁证：工坊 ID 与目录号是否一致（转载改包的痕迹）、工坊副本与本地副本是否并存、packageId 形状是否异常。只读，不改任何文件。")]
+    public static string CheckShadow(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("最多返回多少组冲突，默认 30")] int top = 30,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var cat = LoadoutCatalog.Build(r, version);
+        var report = ModGuard.BuildShadow(cat);
+
+        return Json(new
+        {
+            version,
+            active = report.Active,
+            total = report.Total,
+            high = report.High,
+            medium = report.Medium,
+            suspiciousIds = report.Suspicious.Count,
+            groups = report.Groups.Take(top).Select(g => new
+            {
+                packageId = g.PackageId,
+                risk = g.Risk,
+                why = g.Why,
+                copies = g.Copies.Select(c => new
+                {
+                    folder = c.Folder,
+                    dir = c.Dir,
+                    realPath = c.RealPath,
+                    idEnabled = c.IdEnabled,
+                    enumerationIndex = c.EnumerationIndex,
+                    steam = c.Steam,
+                    publishedFileId = c.PublishedFileId,
+                    publishedMatchesFolder = c.PublishedMatchesFolder,
+                    name = c.Name
+                }).ToArray()
+            }).ToArray(),
+            suspicious = report.Suspicious.Take(top).Select(s => new
+            {
+                packageId = s.PackageId,
+                folder = s.Folder,
+                reason = s.Reason
+            }).ToArray(),
+            howToRead = new
+            {
+                enumerationIndex = "本机枚举顺序（越小越先被看到）。游戏同样按目录顺序取第一个匹配的副本，所以这个顺序就是危险顺序。",
+                idEnabled = "这个 packageId 在 ModsConfig.xml 里是否启用；true 意味着冲突真的会发生在加载路径上。",
+                risk = "high=会真的影响加载（含工坊 ID 对不上）；medium=目前都没启用，勾上就会变 high。"
+            },
+            verdict = report.High > 0
+                ? $"有 {report.High} 组 packageId 会在加载路径上撞车，先处理再启动游戏"
+                : report.Medium > 0
+                    ? $"有 {report.Medium} 组休眠冲突（相关 id 当前未启用），别急着启用它们"
+                    : "没有发现 packageId 撞车"
+        });
+    }
+
+    [McpServerTool(Name = "check_fingerprint", ReadOnly = true, Idempotent = true),
+     Description("拿当前模组内容和「上次验证过的样子」比对：清单里的模组 DLL 是否被换过、同一个 packageId 是否冒出了新副本、有没有目录被整包换成另一个 packageId。常态只做文件枚举（便宜），只有数量/字节/时间戳变了才算哈希定案。台账由 save_baseline 生成；还没台账时可用 seed=true 先拍一张当前快照作为起点。只读，不改 ModsConfig。")]
+    public static string CheckFingerprint(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("还没有台账时，传 true 用当前状态建立起点快照（纯观测，不改任何配置）")] bool seed = false,
+        [Description("最多返回多少条变化，默认 40")] int top = 40,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var cat = LoadoutCatalog.Build(r, version);
+        var ledger = ModGuard.LoadLedger(r, version);
+
+        if (ledger == null)
+        {
+            if (!seed)
+                return Json(new
+                {
+                    version,
+                    error = "no_ledger",
+                    message = "还没有指纹台账。正常流程是：确认存档能载入 → save_baseline(confirm=true, saveVerified=true)，台账会跟着基线一起生成。只想先拍一张当前快照做起点，可以传 seed=true。",
+                    ledgerPath = ModGuard.LedgerPath(r, version)
+                });
+
+            var fresh = ModGuard.Capture(cat);
+            ModGuard.SaveLedger(r, version, fresh);
+            return Json(new
+            {
+                version,
+                seeded = true,
+                entries = fresh.Entries.Count,
+                dlls = fresh.Entries.Sum(e => e.DllCount),
+                bytes = fresh.Entries.Sum(e => e.DllBytes),
+                ledgerPath = ModGuard.LedgerPath(r, version),
+                note = "起点快照只代表「现在长这样」，不代表「这样是干净的」。要判定干净，得先跑 scan_mod。"
+            });
+        }
+
+        var diff = ModGuard.Compare(cat, ledger);
+        var changes = diff.Changes.OrderBy(c => c.Kind == "shadow" ? 0 : c.Kind == "repackaged" ? 1 : 2)
+            .ThenBy(c => c.PackageId).ToList();
+
+        return Json(new
+        {
+            version,
+            ledger = new { createdAt = ledger.CreatedAt, entries = ledger.Entries.Count },
+            compared = diff.Compared,
+            hashed = diff.Hashed,
+            changed = diff.Count("changed"),
+            shadow = diff.Count("shadow"),
+            repackaged = diff.Count("repackaged"),
+            gone = diff.Gone.Count,
+            newlyEnabled = diff.NewlyEnabled.Count,
+            changes = changes.Take(top).Select(c => new
+            {
+                kind = c.Kind,
+                packageId = c.PackageId,
+                folder = c.Folder,
+                dir = c.Dir,
+                detail = c.Detail
+            }).ToArray(),
+            goneIds = diff.Gone.Take(top).ToArray(),
+            newlyEnabledIds = diff.NewlyEnabled.Take(top).ToArray(),
+            verdict = diff.Count("shadow") > 0 || diff.Count("repackaged") > 0
+                ? "有 packageId 层面的异常（新副本或被整包换名），先查清楚再启动游戏"
+                : diff.Count("changed") > 0
+                    ? "有模组 DLL 内容变了。如果这些模组你刚更新过就正常；否则先用 scan_mod 看一遍"
+                    : "与台账一致"
+        });
+    }
+
 
     [McpServerTool(Name = "compat_plan", ReadOnly = true, Idempotent = true),
      Description("升级体检：把当前模组列表按「从旧版本升到目标版本（默认 1.7）」的可行性分级。数据取自 catalog 元数据 + _State\\build\\audit_<ver>.csv 的 DLL 审计结果。分级：ready 已支持 / dll_clean 可直接升 / xml_versioned 补 LoadFolders / xml_only 纯 XML / dll_risky 签名漂移要实测 / dll_broken 硬缺失升不了。只读，不改任何文件。")]

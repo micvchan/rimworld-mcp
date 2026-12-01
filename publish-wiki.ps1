@@ -42,6 +42,8 @@ $map = [ordered]@{
     'rimworlddataserver-zh.md'  = 'RimworldDataServer-zh.md'
     'testing.md'                = 'Testing.md'
     'testing-zh.md'             = 'Testing-zh.md'
+    'mod-safety.md'             = 'Mod-Safety.md'
+    'mod-safety-zh.md'          = 'Mod-Safety-zh.md'
     'security.md'               = 'Security.md'
     'security-zh.md'            = 'Security-zh.md'
     'ai-collaboration.md'       = 'AI-Collaboration.md'
@@ -94,6 +96,7 @@ $en = @(
     @('external-tools.md',           'External tools'),
     @('rimworlddataserver.md',       'Pairing with RimworldDataServer'),
     @('testing.md',                  'Automated test loop'),
+    @('mod-safety.md',               'Mod safety'),
     @('security.md',                 'Security model'),
     @('faq.md',                      'FAQ'),
     @('ai-collaboration.md',         'AI collaboration'),
@@ -108,6 +111,7 @@ $zh = @(
     @('external-tools-zh.md',        '外部程序'),
     @('rimworlddataserver-zh.md',    '与 RimworldDataServer 搭配'),
     @('testing-zh.md',               '自动测试回路'),
+    @('mod-safety-zh.md',            '模组安全'),
     @('security-zh.md',              '安全模型'),
     @('faq-zh.md',                   '常见问答'),
     @('ai-collaboration-zh.md',      'AI 协同说明'),

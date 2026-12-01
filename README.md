@@ -22,7 +22,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | server | what it does | tools |
 | --- | --- | --- |
 | `rimworld-log` | Collapses a 100k-line log into attributable error signatures and names the mod behind each one | 5 |
-| `rimworld-loadout` | Mod list, load-order health check, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding | 11 |
+| `rimworld-loadout` | Mod list, load-order health check, packageId collision and content-change checks, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding | 13 |
 | `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts, starts and smoke-tests the game, scaffolds new mods | 16 |
 
 They are independent — install only what you need. They share the same path conventions (below) and the same `_State` cache directory.
@@ -85,7 +85,9 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `check_save` | does a save match the current config, and which mods are missing |
 | `sort_plan` | run the sort script in a temp copy and diff the result — the real config is untouched |
 | `sort_apply` | apply sorting (backs up first, refuses while the game is running) |
-| `save_baseline` | record a "known to load" baseline; requires explicit confirmation that the save actually loaded |
+| `save_baseline` | record a "known to load" baseline and refresh the content-fingerprint ledger; requires explicit confirmation that the save actually loaded |
+| `check_shadow` | find packageId collisions, including the copies you never enabled, plus workshop-id mismatches that mark a repackaged mod |
+| `check_fingerprint` | compare current mod DLLs against the state you verified: `changed` / `shadow` / `repackaged` / `gone` |
 | `compat_plan` | grade every mod for the target version: ready / DLL clean / XML only / needs testing / broken |
 | `compat_pack` | build an upgraded copy of an old mod under `_Compat/<ver>/` — the original is never touched |
 | `save_upgrade` | migrate an old save: rewrite `gameVersion`, rebind legacy `packageId`s, back up, verify by re-reading |

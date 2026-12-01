@@ -4,6 +4,18 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — two checks for the supply chain: packageId collisions, and a fingerprint ledger
+
+The attack this addresses is not exotic. A mod declares someone else's `packageId`, sits in `Mods` un-enabled, and the game — which resolves ids, not "the mod you ticked" — loads whichever folder it enumerates first. In May 2026 two workshop mods were caught doing a variant of this to ship malware, and the official advice was to delete them, verify files, scan.
+
+- `check_shadow` — groups every discovered mod by `packageId` and reports the collisions **including copies that are not enabled**, which a normal modlist view cannot show. Each group carries the enumeration index (the same order the game walks), whether the workshop `publishedFileId` matches its folder (a mismatch is what a repackaged, re-uploaded mod looks like), and whether a steam copy and a local copy coexist. It also flags packageIds that do not look like packageIds — no dot, characters outside `[a-z0-9._-]`, or long enough to truncate in the UI.
+- `check_fingerprint` — remembers what each enabled mod's DLLs looked like on the day you verified a save, and reports `changed` (same folder, different bytes), `shadow` (an id that already had a copy gained another), `repackaged` (a folder that used to be mod A is now mod B) and `gone` (the folder or id vanished).
+- `save_baseline` now refreshes that ledger when it records a baseline. Recording a baseline without having loaded a save is still refused, and that guard matters more here than usual: a fingerprint only means something for a state you actually validated.
+- Cost is deliberately asymmetric. A clean comparison is a directory walk — file count, total bytes, newest timestamp. Only when one of those moves does it read and hash the DLLs.
+- Honest scope, written into `docs/mod-safety.md` / `docs/mod-safety-zh.md`: neither tool can stop a mod from running (there is no assembly-load hook), prove a mod is clean (it compares against a state you once accepted), or see what a mod downloads at runtime. They report ambiguity; deleting one of the two colliding folders is still a human decision.
+
+Verified against a live 629-mod install: `check_shadow` returned zero collisions in 767 ms and correctly flagged a synthetic fixture where a workshop copy declared a victim's `packageId` with a `publishedFileId` that did not match its folder (risk `high`). `check_fingerprint` seeded 621 entries / 1,283 DLLs in 5.3 s, then reported "consistent" with zero hashing on the next run, `hashed=1, changed=0` after touching a timestamp only, and `changed` / `shadow` / `repackaged` respectively when a DLL was added, a second copy of the id appeared, and the folder was renamed to a different id.
+
 ### Changed — MCP SDK 2.1 → 2.4, and the stdout leak it exposed
 
 `ModelContextProtocol` went to 2.4.0 in all three servers. The version bump compiled clean, and that is exactly why it was worth running: **2.4 logs the stdio transport at Information level, and the console logger sends everything below the stderr threshold to stdout** — so a client would have received `info: ...` lines spliced into the JSON-RPC stream and failed to parse it.

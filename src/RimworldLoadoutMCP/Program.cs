@@ -18,17 +18,21 @@ public static class Program
         3. check_save：读存档 .rws 的 meta.modIds，和当前 ModsConfig 求差集，判断能不能载入。
         4. sort_plan：把 ModsConfig 复制到临时目录，在副本上试跑排序脚本，返回会搬动的模组与警告。不碰真实配置。
         5. sort_apply：真正写 ModsConfig（脚本自带备份 + 读回校验 + 游戏运行中拒写）。必须传 confirm=true。
-        6. save_baseline：更新已知可玩基线。必须同时传 confirm=true 与 saveVerified=true（项目规矩：存档确认能载入才更新基线），否则直接拒绝。
+        6. save_baseline：更新已知可玩基线，并同时刷新内容指纹台账。必须同时传 confirm=true 与 saveVerified=true（项目规矩：存档确认能载入才更新基线），否则直接拒绝。
+        7. check_shadow：查 packageId 顶替。列所有共用同一 packageId 的副本——包含没启用的那份，因为游戏按 packageId 找模组、按目录顺序取第一个，未启用的副本也可能顶掉你要的那份。旁证：工坊 publishedFileId 与目录号是否一致（转载改包的痕迹）、工坊副本与本地副本是否并存、packageId 形状是否异常。
+        8. check_fingerprint：拿当前 DLL 和验证过的状态比。报 changed（同目录内容变了）/ shadow（同 id 冒出第二份）/ repackaged（目录被整包换名）/ gone。常态只做文件枚举，便宜的签名变了才算哈希。
 
         典型流程：
         - 新增模组后：list_mods 确认被识别、packageId 没重复 → check_load_order 看有没有硬错误 → sort_plan 看会搬什么 → sort_apply(confirm=true) → 启动游戏 → check_save 确认存档可载入 → save_baseline(confirm=true, saveVerified=true)。
         - 排查「进游戏缺 Def」：check_save 先看存档用了哪些没启用的模组，再 check_load_order 看依赖链。
+        - 装来路不明的模组：先别启用 → check_shadow 看有没有撞车/改包痕迹 → 用 rimworld-build 的 scan_mod 静态扫一遍 → 确认干净再启用 → save_baseline 记指纹 → 之后每次更新跑 check_fingerprint 复查。
 
         约定：
         - version 默认 1.7；root 默认 E:\RimWorld；ModsConfig 在 <root>\<version>-SaveData\Config\ModsConfig.xml。
         - 内置 1.6 / 1.7 双版本，各自独立存档目录，互不影响。
         - 排序脚本默认「基线最小位移」；tiered=true 才会大搬家，请谨慎。
         - 读操作没有副作用；写操作（sort_apply / save_baseline）一律要确认参数。
+        - 这些工具能报告撞车与内容变化，但拦不住模组运行，也证明不了模组干净——它们不做程序集加载，只读 About.xml 与文件哈希。
         """;
 
     public static async Task Main(string[] args)

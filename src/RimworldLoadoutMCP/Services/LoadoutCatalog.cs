@@ -24,10 +24,13 @@ public sealed class ModMeta
     public bool IsSteam { get; set; }
     public bool HasPackageId { get; set; }
     public int DuplicateCount { get; set; }
+    /// <summary>About.xml 里自报的工坊 ID。工坊模组的目录名就是 ID，两者不符说明这份是从别处转载/改包来的。</summary>
+    public string? PublishedFileId { get; set; }
 }
 
 internal sealed class CatalogCache
 {
+    public int Schema { get; set; }
     public string Version { get; set; } = "";
     public string Signature { get; set; } = "";
     public List<ModMeta> Mods { get; set; } = new();
@@ -37,6 +40,9 @@ internal sealed class CatalogCache
 
 public sealed class LoadoutCatalog
 {
+    /// <summary>缓存结构版本：改了 ModMeta 的字段就 +1，让旧缓存自动失效而不是读出半份数据。</summary>
+    internal const int CatalogCacheSchema = 2;
+
     private static readonly Dictionary<string, LoadoutCatalog> Shared = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object Gate = new();
 
@@ -84,7 +90,7 @@ public sealed class LoadoutCatalog
             try
             {
                 var c = JsonSerializer.Deserialize<CatalogCache>(File.ReadAllText(cachePath));
-                if (c != null && c.Version == version && c.Signature == signature)
+                if (c != null && c.Schema == CatalogCacheSchema && c.Version == version && c.Signature == signature)
                 {
                     cached = c.Mods;
                     catalog.FromCache = true;
@@ -102,14 +108,7 @@ public sealed class LoadoutCatalog
             var modsDir = Path.Combine(root, version, "Mods");
             if (Directory.Exists(modsDir))
             {
-                var dirs = new List<string>();
-                foreach (var d in Directory.EnumerateDirectories(modsDir))
-                {
-                    dirs.Add(d);
-                    var nested = Path.Combine(d, "Mods");
-                    if (Directory.Exists(nested))
-                        foreach (var nd in Directory.EnumerateDirectories(nested)) dirs.Add(nd);
-                }
+                var dirs = EnumerateModDirs(modsDir);
 
                 foreach (var dir in dirs)
                 {
@@ -129,6 +128,7 @@ public sealed class LoadoutCatalog
                 Directory.CreateDirectory(StateDir(root));
                 File.WriteAllText(cachePath, JsonSerializer.Serialize(new CatalogCache
                 {
+                    Schema = CatalogCacheSchema,
                     Version = version,
                     Signature = signature,
                     Mods = catalog.Mods,
@@ -162,15 +162,48 @@ public sealed class LoadoutCatalog
         var modsDir = Path.Combine(root, version, "Mods");
         if (Directory.Exists(modsDir))
         {
-            var dirs = Directory.EnumerateDirectories(modsDir).ToList();
+            var dirs = EnumerateModDirs(modsDir);
             parts.Add(dirs.Count.ToString());
             var newest = dirs.Select(d =>
             {
                 try { return new DirectoryInfo(d).LastWriteTimeUtc.Ticks; } catch { return 0L; }
             }).DefaultIfEmpty(0).Max();
             parts.Add(newest.ToString());
+
+            // About.xml 的内容也算进签名：改 packageId 不会动目录时间戳，
+            // 不上这一条的话，被换名的模组会一直躲在旧缓存后面。
+            var abouts = new List<string>();
+            foreach (var d in dirs)
+            {
+                foreach (var candidate in new[] { Path.Combine(d, "About", "About.xml"), Path.Combine(d, "About.xml") })
+                {
+                    try
+                    {
+                        var fi = new FileInfo(candidate);
+                        if (fi.Exists) abouts.Add($"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}");
+                    }
+                    catch { }
+                }
+            }
+            abouts.Sort(StringComparer.Ordinal);
+            parts.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(string.Join(";", abouts)))).Substring(0, 16));
         }
         return string.Join("|", parts);
+    }
+
+    /// <summary>Mods 目录本身 + 其下 Mods 子目录（合集包常见形态）。缓存签名与正式枚举共用同一套规则。</summary>
+    internal static List<string> EnumerateModDirs(string modsDir)
+    {
+        var dirs = new List<string>();
+        foreach (var d in Directory.EnumerateDirectories(modsDir))
+        {
+            dirs.Add(d);
+            var nested = Path.Combine(d, "Mods");
+            if (Directory.Exists(nested))
+                foreach (var nd in Directory.EnumerateDirectories(nested)) dirs.Add(nd);
+        }
+        return dirs;
     }
 
     public static List<string> ReadActiveIds(string path, out string version)
@@ -215,6 +248,11 @@ public sealed class LoadoutCatalog
             meta.Name = ((string?)r.Element("name") ?? meta.Folder).Trim();
             meta.PackageId = ((string?)r.Element("packageId") ?? (string?)r.Element("modId") ?? "").Trim();
             meta.HasPackageId = !string.IsNullOrEmpty(meta.PackageId);
+
+            // 只认 publishedFileId：steamAppId 是游戏本体 ID（294100），拿来比对会全员误报
+            var pfid = (string?)r.Element("publishedFileId");
+            if (!string.IsNullOrWhiteSpace(pfid) && pfid.Trim().All(char.IsDigit))
+                meta.PublishedFileId = pfid.Trim();
 
             foreach (var v in r.Element("supportedVersions")?.Elements("li") ?? Enumerable.Empty<XElement>())
                 meta.SupportedVersions.Add(v.Value.Trim());
