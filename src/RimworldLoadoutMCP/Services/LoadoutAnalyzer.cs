@@ -312,12 +312,71 @@ public static class LoadoutAnalyzer
         }
 
         ApplyKnownExceptions(issues, cat.Root);
+        AppendConfigCopyCheck(issues, cat.Root, cat.ActiveIds);
 
         return issues
             .Where(i => !string.IsNullOrEmpty(i.Code))
             .OrderBy(i => i.Severity == "error" ? 0 : i.Severity == "warning" ? 1 : 2)
             .ThenBy(i => i.Position ?? int.MaxValue)
             .ToList();
+    }
+
+    /// <summary>游戏真正读取的那份 ModsConfig：LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config。</summary>
+    public static string GameConfigPath()
+    {
+        var up = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(up, "AppData", "LocalLow", "Ludeon Studios",
+                            "RimWorld by Ludeon Studios", "Config", "ModsConfig.xml");
+    }
+
+    private static List<string> ReadActiveIds(string path)
+    {
+        var list = new List<string>();
+        try
+        {
+            var text = File.ReadAllText(path);
+            var start = text.IndexOf("<activeMods>", StringComparison.OrdinalIgnoreCase);
+            var end = start < 0 ? -1 : text.IndexOf("</activeMods>", start, StringComparison.OrdinalIgnoreCase);
+            if (start < 0 || end < 0) return list;
+            foreach (Match m in Regex.Matches(text.Substring(start, end - start), @"<li>(.*?)</li>", RegexOptions.Singleline))
+                list.Add(m.Groups[1].Value.Trim());
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>
+    /// 同一台机器上可以有两份 ModsConfig：`-savedatafolder` 那一份（本工具读的）和 LocalLow 那一份
+    /// （游戏实际读的）。只写一份、游戏按另一份启动，就是「体检 0 错误、进游戏顺序没变」的来源。
+    /// 这里只报告，不改文件：同步动作交给调用方决定。
+    /// </summary>
+    private static void AppendConfigCopyCheck(List<Issue> issues, string root, List<string> activeIds)
+    {
+        var other = GameConfigPath();
+        if (!File.Exists(other)) return;
+        var otherIds = ReadActiveIds(other);
+        if (otherIds.Count == 0) return;
+
+        var same = activeIds.Count == otherIds.Count;
+        var firstDiff = -1;
+        if (same)
+        {
+            for (int i = 0; i < activeIds.Count; i++)
+                if (!string.Equals(activeIds[i], otherIds[i], StringComparison.OrdinalIgnoreCase)) { same = false; firstDiff = i; break; }
+        }
+        if (same) return;
+
+        var detail = firstDiff >= 0
+            ? $"，首个不同在第 {firstDiff + 1} 位（这里 {activeIds[firstDiff]} / 那边 {otherIds[firstDiff]}）"
+            : $"，条目数 {activeIds.Count} / {otherIds.Count}";
+        issues.Add(new Issue
+        {
+            Severity = "warning",
+            Code = "config_copy_diverged",
+            PackageId = "modsconfig",
+            Mod = "ModsConfig.xml",
+            Message = $"游戏实际读取的是 {other}（{otherIds.Count} 条），和这里检查的那份不是同一个内容{detail}；只改一边会得到「体检通过、进游戏还是旧顺序」"
+        });
     }
 
     /// <summary>

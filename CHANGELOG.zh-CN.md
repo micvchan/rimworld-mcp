@@ -22,6 +22,12 @@
 
 ## [Unreleased]
 
+### 修正 — `check_load_order` 现在会发现它读的那份不是游戏加载的那份
+
+这台机器上有两份 `ModsConfig.xml`：`-savedatafolder` 下面那份（`E:\RimWorld\1.7-SaveData\Config`），和游戏真正读的那份（`%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`，`Logs\Player.log` 就躺在它旁边，可以据此确认）。排序脚本两份都写，`archo save` 只写第一份，于是出现过「改完、体检 0 错误、进游戏还是旧顺序」：22:03 写的是存档目录那份，21:57 写的是 LocalLow 那份，91 个位置不一致。
+
+`check_load_order` 现在会比对两份，报 `config_copy_diverged`，带上两份的条目数和第一个不同的下标。正反两个方向都验过：把旧的那份放回去，它报 `首个不同在第 344 位（这里 mlie.superanimals / 那边 local.micvchan.milirarewardfix）`；同步之后这条消失。同步动作留给调用方——体检只报告，不替你判断哪份算数。
+
 ### 修正 — 自相矛盾的声明不再被当成「装坏了」
 
 剩下的三个硬错误不是三个排错。两个是真的，靠挪两个模组解决了；第三个是模组自己的 `About.xml` 里写了两句相反的话，而体检工具一直在随便挑一句、把另一句当错误。
