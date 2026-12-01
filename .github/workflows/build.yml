@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 只读：这个工作流只做 checkout、编译、上传产物，不需要写仓库的任何能力。
+# 不写 permissions 时 GITHUB_TOKEN 拿的是仓库默认权限，CodeQL 的
+# actions/missing-workflow-permissions 就是冲这一点报的。
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
