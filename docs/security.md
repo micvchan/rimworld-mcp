@@ -66,4 +66,9 @@ A determined attacker writing a mod for RimWorld does not need `build.ps1` — t
 
 ## Reporting
 
-If you find a path where mod content reaches execution without the gates above, open an issue with the mod structure and the call you made. Details in [SECURITY.md](https://github.com/micvchan/rimworld-mcp/blob/master/SECURITY.md).
+Two channels, and the choice matters:
+
+- **A path where mod content reaches execution without the gates above, a write that escapes the expected root, or a backup that reports success but is not a copy** — report it privately through [Security → Report a vulnerability](https://github.com/micvchan/rimworld-mcp/security/advisories/new). A public issue describing how to reach execution is a how-to guide for the next mod author who wants one.
+- **Anything else** — a false negative in the static check, a wrong verdict, a tool refusing to run — is an ordinary bug. Open a normal issue with the mod structure and the call you made.
+
+Details in [SECURITY.md](https://github.com/micvchan/rimworld-mcp/blob/master/SECURITY.md).

@@ -66,4 +66,9 @@ title: 安全模型
 
 ## 报告
 
-如果你找到一条模组内容绕过上面这些门、直接到达执行的路径，开 issue 带上模组结构和你的调用。细节在 [SECURITY.md](https://github.com/micvchan/rimworld-mcp/blob/master/SECURITY.md)。
+两个渠道，选哪个有区别：
+
+- **模组内容绕过上面这些门直接到达执行、写入跑出预期根目录、备份声称成功但其实不是原件** —— 走私下的 [Security → Report a vulnerability](https://github.com/micvchan/rimworld-mcp/security/advisories/new)。公开 issue 里写清"怎么走到执行"，等于给下一个想干这事的模组作者写说明书。
+- **其余** —— 静态检查漏判、判定错、工具拒绝执行，都是普通 bug。开普通 issue，带上模组结构和你的调用。
+
+细节在 [SECURITY.md](https://github.com/micvchan/rimworld-mcp/blob/master/SECURITY.md)。
