@@ -4,6 +4,10 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.0] — 2026-12-01
+
 ### Added — save-file portability
 
 A save written with a compression mod is a zstd frame, not XML. Send it to a player who does not have that mod and their game fails to open it. Two tools now make that a solvable problem instead of an explanation.
