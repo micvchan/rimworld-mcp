@@ -471,7 +471,11 @@ internal static class LoadoutTools
                 x.ContentDir,
                 x.Note,
                 sizeMb = x.Bytes / 1024 / 1024,
-                x.LoadFolders
+                x.LoadFolders,
+                x.ShadowedBy,
+                shadowWarning = string.IsNullOrEmpty(x.ShadowedBy)
+                    ? null
+                    : $"这个模组在 {version}\\Mods 下已经有生效副本 {x.ShadowedBy}。游戏加载的是那一份，改工坊原目录不会生效；本次副本装进去还会 duplicate_package_id。要修就去修那一份。"
             }).ToArray(),
             skipped = skipped.Take(30).ToArray(),
             next = "副本在 _Compat 下，不会自动进游戏。确认无误后把需要的目录复制进 <root>\\<ver>\\Mods\\，并在模组列表里勾选；同一 packageId 的原模组不要再启用，否则会 duplicate_package_id。"

@@ -21,6 +21,9 @@ public static class CompatPack
         public string LoadFolders { get; set; } = "";
         public long Bytes { get; set; }
         public string Note { get; set; } = "";
+        /// <summary>目标版本 Mods 里已经存在的同 packageId 目录。非空说明游戏加载的是那一份，
+        /// 我们新生成的副本装进去反而会 duplicate_package_id，要修就得修这一份。</summary>
+        public string ShadowedBy { get; set; } = "";
     }
 
     public sealed class Skipped
@@ -32,6 +35,34 @@ public static class CompatPack
 
     public static string StagingDir(string root, string version) =>
         Path.Combine(root, "_Compat", version);
+
+    /// <summary>
+    /// 找出目标版本 mods 目录里"实际会被加载"的同 packageId 目录。
+    /// 关键教训：工坊目录不一定生效——RimPort.ps1 之类的移植工具会在 &lt;root&gt;\&lt;ver&gt;\Mods 下留一份 P_ 副本，
+    /// 那份才是游戏真正加载的。改错地方等于白改。
+    /// </summary>
+    public static string FindInstalledCopy(string root, string version, string packageId)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return "";
+        var modsDir = Path.Combine(root, version, "Mods");
+        if (!Directory.Exists(modsDir)) return "";
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(modsDir))
+            {
+                var about = Path.Combine(dir, "About", "About.xml");
+                if (!File.Exists(about)) continue;
+                string text;
+                try { text = File.ReadAllText(about); }
+                catch { continue; }
+                var m = Regex.Match(text, @"<packageId>\s*([^<\s]+)\s*</packageId>", RegexOptions.IgnoreCase);
+                if (m.Success && m.Groups[1].Value.Trim().Equals(packageId, StringComparison.OrdinalIgnoreCase))
+                    return dir;
+            }
+        }
+        catch { }
+        return "";
+    }
 
     /// <summary>按版本号从大到小挑一个"最接近目标版本"的内容目录；根目录用 "/" 表示。</summary>
     public static string PickContentDir(string modDir, string version)
@@ -227,7 +258,8 @@ public static class CompatPack
                     ContentDir = contentDir,
                     LoadFolders = lf.Trim(),
                     Bytes = bytes,
-                    Note = contentDir == "/" ? "内容在根目录，直接映射" : $"内容映射到 {contentDir}/"
+                    Note = contentDir == "/" ? "内容在根目录，直接映射" : $"内容映射到 {contentDir}/",
+                    ShadowedBy = FindInstalledCopy(root, version, m.PackageId)
                 });
             }
             catch (Exception e)

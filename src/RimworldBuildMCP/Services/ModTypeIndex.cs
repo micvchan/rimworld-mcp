@@ -70,8 +70,12 @@ public sealed class ModTypeIndex
             IEnumerable<string> dlls;
             try
             {
-                dlls = Directory.EnumerateFiles(r, "*.dll", SearchOption.AllDirectories)
-                    .Where(f => f.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase))
+                // 1.7(Waylith) 起，模组程序集改用 .rimunity 容器（本质仍是 PE），
+                // 只扫 *.dll 会把整个 1.7 原生模组群当透明，必须一并收进来。
+                dlls = Directory.EnumerateFiles(r, "*", SearchOption.AllDirectories)
+                    .Where(f => f.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase)
+                                && (f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                                    || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase)))
                     .Take(6000).ToList();
             }
             catch { continue; }

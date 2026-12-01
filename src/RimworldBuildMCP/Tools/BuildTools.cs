@@ -139,12 +139,17 @@ public static class BuildTools
     public static string build_mod(
         [Description("工程目录（模组根，或其下 Source 目录）")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("额外引用的程序集，分号分隔的绝对路径。写兼容补丁时要用：调用别的模组的类型（例如复用它的判定逻辑）就得把它的 DLL 引进来")] string? extraRefs = null,
         [Description("编译后立即做 API 静态检查，默认 true")] bool checkApi = true)
     {
         var ver = S(version);
         try
         {
-            var res = ModBuilder.Build(Root, ver, projectPath);
+            var extra = string.IsNullOrWhiteSpace(extraRefs)
+                ? null
+                : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(File.Exists).ToList();
+            var res = ModBuilder.Build(Root, ver, projectPath, extra);
             var payload = new Dictionary<string, object?>
             {
                 ["ok"] = res.ExitCode == 0,
@@ -196,7 +201,10 @@ public static class BuildTools
             {
                 var asmDir = Path.Combine(modRoot, "Assemblies");
                 if (Directory.Exists(asmDir))
-                    dll = Directory.EnumerateFiles(asmDir, "*.dll").OrderByDescending(f => new FileInfo(f).LastWriteTimeUtc).FirstOrDefault();
+                    dll = Directory.EnumerateFiles(asmDir, "*")
+                        .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                                    || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(f => new FileInfo(f).LastWriteTimeUtc).FirstOrDefault();
             }
 
             var idx = RefIndex.Build(Root, Path.Combine(Root, ver), ver, rebuildIndex);
@@ -257,7 +265,10 @@ public static class BuildTools
             var dllsChecked = 0;
             if (includeDll)
             {
-                foreach (var dll in Directory.EnumerateFiles(modDir, "*.dll", SearchOption.AllDirectories).Take(40))
+                foreach (var dll in Directory.EnumerateFiles(modDir, "*", SearchOption.AllDirectories)
+                             .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                                         || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase))
+                             .Take(40))
                 {
                     if (!dll.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase)) continue;
                     var name = Path.GetFileNameWithoutExtension(dll);

@@ -141,8 +141,11 @@ public static class Audit
             IEnumerable<string> files;
             try
             {
-                files = Directory.EnumerateFiles(r, "*.dll", SearchOption.AllDirectories)
-                    .Where(f => f.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase))
+                // 1.7 起程序集可能是 .rimunity（PE 容器），不纳入会漏掉整个 1.7 原生模组群
+                files = Directory.EnumerateFiles(r, "*", SearchOption.AllDirectories)
+                    .Where(f => f.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase)
+                                && (f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                                    || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase)))
                     .ToList();
             }
             catch { continue; }

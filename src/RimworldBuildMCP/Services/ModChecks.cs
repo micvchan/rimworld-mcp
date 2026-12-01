@@ -1,4 +1,5 @@
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -141,62 +142,89 @@ public static class ModChecks
             if (!pe.HasMetadata) return issues;
             var md = pe.GetMetadataReader();
 
-            var handles = new List<CustomAttributeHandle>();
-            foreach (var th in md.TypeDefinitions)
-                foreach (var ah in md.GetTypeDefinition(th).GetCustomAttributes()) handles.Add(ah);
-            foreach (var mh in md.MethodDefinitions)
-                foreach (var ah in md.GetMethodDefinition(mh).GetCustomAttributes()) handles.Add(ah);
+            // Harmony 允许把目标拆成多个 [HarmonyPatch] 叠在同一个类/方法上：
+            //   [HarmonyPatch(typeof(X))] [HarmonyPatch("Method")] [HarmonyPatch(new[]{typeof(int)})]
+            // 也可能只写 new[]{typeof(...)}。所以先按 owner 聚合再统一判定，
+            // 否则会把参数类型数组（System.Type[]）里的类型误当成声明类型。
+            var byOwner = new Dictionary<int, List<(List<string> Ptypes, List<List<string>> Groups)>>();
 
-            foreach (var ah in handles)
+            void Collect(int ownerToken, CustomAttributeHandle ah)
             {
                 var ca = md.GetCustomAttribute(ah);
                 var attrType = AttributeName(md, ca);
-                if (attrType == null || !attrType.Contains("HarmonyPatch", StringComparison.Ordinal)) continue;
+                if (attrType == null || !attrType.Contains("HarmonyPatch", StringComparison.Ordinal)) return;
 
-                var strings = new List<string>();
-                try
+                var ptypes = CtorParamTypes(md, ca);
+                List<List<string>> groups;
+                try { groups = ReadArgsByParam(md.GetBlobBytes(ca.Value), ptypes); }
+                catch { return; }
+
+                if (!byOwner.TryGetValue(ownerToken, out var list))
                 {
-                    var ptypes = CtorParamTypes(md, ca);
-                    strings = ReadArgs(md.GetBlobBytes(ca.Value), ptypes);
+                    list = new List<(List<string>, List<List<string>>)>();
+                    byOwner[ownerToken] = list;
                 }
-                catch { }
-                if (strings.Count == 0) continue;
+                list.Add((ptypes, groups));
+            }
 
+            foreach (var th in md.TypeDefinitions)
+                foreach (var ah in md.GetTypeDefinition(th).GetCustomAttributes())
+                    Collect(MetadataTokens.GetToken(th), ah);
+            foreach (var mh in md.MethodDefinitions)
+                foreach (var ah in md.GetMethodDefinition(mh).GetCustomAttributes())
+                    Collect(MetadataTokens.GetToken(mh), ah);
+
+            foreach (var kv in byOwner)
+            {
                 string? declType = null;
                 var member = "";
                 var argTypes = new List<string>();
 
-                var typeVals = new List<string>();
-                var plainVals = new List<string>();
-                foreach (var s in strings)
+                foreach (var (ptypes, groups) in kv.Value)
                 {
-                    if (s.Length == 0) continue;
-                    if (s.StartsWith("$T:", StringComparison.Ordinal))
+                    for (var i = 0; i < ptypes.Count && i < groups.Count; i++)
                     {
-                        var t = s[3..].Trim();
-                        if (t.Contains(',')) t = t[..t.IndexOf(',')].Trim();
-                        if (t.Length > 0) typeVals.Add(t);
+                        var pt = ptypes[i].Replace(" ", "");
+                        if (pt.EndsWith("[]", StringComparison.Ordinal)) pt = "System.Type[]";
+                        var g = groups[i];
+
+                        switch (pt)
+                        {
+                            case "System.Type":
+                                if (g.Count == 1)
+                                {
+                                    var t = CleanTypeName(g[0]);
+                                    if (t != null) declType = t;
+                                }
+                                break;
+                            case "System.Type[]":
+                                foreach (var s in g)
+                                {
+                                    var t = CleanTypeName(s);
+                                    if (t != null) argTypes.Add(t);
+                                }
+                                break;
+                            case "System.String":
+                                if (g.Count == 1)
+                                {
+                                    var s = g[0];
+                                    // 字符串写法两种：完整类型名（带命名空间）或单纯的方法名
+                                    if (s.Contains('.') && !s.Contains(' '))
+                                    {
+                                        var t = CleanTypeName(s);
+                                        if (t != null) declType = t;
+                                    }
+                                    else if (member.Length == 0) member = s;
+                                }
+                                break;
+                        }
                     }
-                    else plainVals.Add(s);
                 }
 
-                if (typeVals.Count > 0)
-                {
-                    declType = typeVals[0];
-                    argTypes = typeVals.Skip(1).ToList();
-                }
-                else
-                {
-                    // HarmonyPatch("Namespace.Type, Assembly", "method") 这种字符串写法
-                    var cand = plainVals.FirstOrDefault(v => v.Contains(',') && v.Contains('.'));
-                    if (cand != null) declType = cand[..cand.IndexOf(',')].Trim();
-                }
+                if (declType == null || member.Length == 0) continue;
+                if (!IsGameType(declType)) continue;
 
-                member = plainVals.FirstOrDefault(v => v.Length > 0 && !v.Contains(' ')) ?? "";
-
-                if (declType != null && (declType.Contains('[') || declType.Contains('`'))) declType = null;   // 泛型实参名不去解析
-
-                if (declType != null && IsGameType(declType) && !idx.HasType(declType))
+                if (!idx.HasType(declType))
                 {
                     issues.Add(new ApiIssue
                     {
@@ -209,47 +237,53 @@ public static class ModChecks
                     continue;
                 }
 
-                if (declType != null && member.Length > 0 && IsGameType(declType) && idx.HasType(declType))
+                if (argTypes.Count > 0)
                 {
-                    // 带了 new[]{typeof(...)} 就按参数类型一起比对
-                    if (argTypes.Count > 0)
+                    var joined = string.Join(",", argTypes);
+                    if (!idx.HasSignatureDeep(declType, member, argTypes.Count, joined))
                     {
-                        var joined = string.Join(",", argTypes);
-                        if (!idx.HasSignatureDeep(declType, member, argTypes.Count, joined))
+                        var sigs = idx.Signatures(declType, member);
+                        if (sigs.Count > 0)
                         {
-                            var sigs = idx.Signatures(declType, member);
-                            if (sigs.Count > 0)
+                            issues.Add(new ApiIssue
                             {
-                                issues.Add(new ApiIssue
-                                {
-                                    Severity = "error",
-                                    Code = "harmony_signature_mismatch",
-                                    Type = declType,
-                                    Member = member,
-                                    Message = $"[HarmonyPatch] 补丁按 ({joined}) 找 {declType}.{member}，目标版本只有 {string.Join(" / ", sigs)}，Patch 会失败"
-                                });
-                                continue;
-                            }
+                                Severity = "error",
+                                Code = "harmony_signature_mismatch",
+                                Type = declType,
+                                Member = member,
+                                Message = $"[HarmonyPatch] 补丁按 ({joined}) 找 {declType}.{member}，目标版本只有 {string.Join(" / ", sigs)}，Patch 会失败"
+                            });
+                            continue;
                         }
-                        else continue;
                     }
+                    else continue;
+                }
 
-                    if (!idx.HasMemberDeep(declType, member))
+                if (!idx.HasMemberDeep(declType, member))
+                {
+                    issues.Add(new ApiIssue
                     {
-                        issues.Add(new ApiIssue
-                        {
-                            Severity = "error",
-                            Code = "harmony_missing_member",
-                            Type = declType,
-                            Member = member,
-                            Message = $"[HarmonyPatch] 要补的 {declType}.{member} 在目标版本里找不到，运行时会报 \"undefined method\""
-                        });
-                    }
+                        Severity = "error",
+                        Code = "harmony_missing_member",
+                        Type = declType,
+                        Member = member,
+                        Message = $"[HarmonyPatch] 要补的 {declType}.{member} 在目标版本里找不到，运行时会报 \"undefined method\""
+                    });
                 }
             }
         }
         catch { }
         return issues;
+    }
+
+    /// <summary>归一化特性里读到的类型名：去 $T: 前缀、去程序集限定、泛型实参一律不解析。</summary>
+    private static string? CleanTypeName(string s)
+    {
+        if (s.StartsWith("$T:", StringComparison.Ordinal)) s = s[3..].Trim();
+        if (s.Contains(',')) s = s[..s.IndexOf(',')].Trim();
+        if (s.Length == 0) return null;
+        if (s.Contains('[') || s.Contains('`')) return null;
+        return s;
     }
 
     private static string? AttributeName(MetadataReader md, CustomAttribute ca)
@@ -302,43 +336,46 @@ public static class ModChecks
         return new List<string>();
     }
 
-    /// <summary>按参数类型逐个读固定参数；类型值统一加 $T: 前缀，好和字符串参数区分。</summary>
-    private static List<string> ReadArgs(byte[] blob, List<string> ptypes)
+    /// <summary>
+    /// 按构造函数的每个参数读固定参数，返回「与 ptypes 一一对应」的分组。
+    /// 分组很关键：System.Type 是声明类型，System.Type[] 是方法参数类型，两者的 blob 都展开成 $T:xxx，
+    /// 只有保留分组才能分辨，否则会把参数类型当成声明的类。
+    /// </summary>
+    private static List<List<string>> ReadArgsByParam(byte[] blob, List<string> ptypes)
     {
-        var res = new List<string>();
+        var res = new List<List<string>>();
         if (blob.Length < 3 || blob[0] != 1 || blob[1] != 0) return res;
         var p = 2;
 
-        foreach (var pt in ptypes.Take(8))
+        foreach (var raw in ptypes.Take(8))
         {
-            if (p >= blob.Length) break;
+            var pt = raw.Replace(" ", "");
+            if (pt.EndsWith("[]", StringComparison.Ordinal)) pt = "System.Type[]";
+
+            var group = new List<string>();
+            if (p >= blob.Length) { res.Add(group); continue; }
+
             switch (pt)
             {
                 case "System.String":
-                {
-                    var s = ReadOneSerString(blob, ref p);
-                    if (s == null) return res;
-                    res.Add(s);
-                    break;
-                }
                 case "System.Type":
                 {
                     var s = ReadOneSerString(blob, ref p);
-                    if (s == null) return res;
-                    res.Add("$T:" + s);
+                    if (s == null) { res.Add(group); return res; }
+                    group.Add(pt == "System.Type" ? "$T:" + s : s);
                     break;
                 }
                 case "System.Type[]":
                 {
-                    if (p + 4 > blob.Length) return res;
+                    if (p + 4 > blob.Length) { res.Add(group); return res; }
                     var n = BitConverter.ToInt32(blob, p);
                     p += 4;
-                    if (n < 0 || n > 32) return res;
+                    if (n < 0 || n > 32) { res.Add(group); return res; }
                     for (var k = 0; k < n; k++)
                     {
                         var s = ReadOneSerString(blob, ref p);
                         if (s == null) break;
-                        res.Add("$T:" + s);
+                        group.Add("$T:" + s);
                     }
                     break;
                 }
@@ -350,8 +387,10 @@ public static class ModChecks
                     p += 4;
                     break;
                 default:
+                    res.Add(group);
                     return res;   // 不认识就停，已读到的照用
             }
+            res.Add(group);
         }
         return res;
     }

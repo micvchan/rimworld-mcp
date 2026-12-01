@@ -46,7 +46,7 @@ public static class ModBuilder
         return found;
     }
 
-    public static BuildResult Build(string root, string version, string projectPath)
+    public static BuildResult Build(string root, string version, string projectPath, IEnumerable<string>? extraRefs = null)
     {
         var modRoot = FindModRoot(projectPath) ?? throw new DirectoryNotFoundException(projectPath);
         var gameDir = Path.Combine(root, version);
@@ -56,7 +56,7 @@ public static class ModBuilder
         if (File.Exists(buildPs1))
             return RunScript(root, version, buildPs1, modRoot);
 
-        return CompileWithCsc(root, version, gameDir, modRoot);
+        return CompileWithCsc(root, version, gameDir, modRoot, extraRefs);
     }
 
     private static BuildResult RunScript(string root, string version, string script, string modRoot)
@@ -118,7 +118,7 @@ public static class ModBuilder
         return n;
     }
 
-    private static BuildResult CompileWithCsc(string root, string version, string gameDir, string modRoot)
+    private static BuildResult CompileWithCsc(string root, string version, string gameDir, string modRoot, IEnumerable<string>? extraRefs = null)
     {
         var sdk = Directory.EnumerateDirectories(@"C:\Program Files\dotnet\sdk")
             .OrderByDescending(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase).First();
@@ -131,7 +131,7 @@ public static class ModBuilder
             .ToList();
         if (sources.Count == 0) throw new FileNotFoundException("没有找到 .cs 源文件", sourceDir);
 
-        var refs = BuildReferences(root, version, gameDir);
+        var refs = BuildReferences(root, version, gameDir, extraRefs);
         var outputDir = Path.Combine(RefIndex.StateDir(root), "out_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
         Directory.CreateDirectory(outputDir);
         var name = Path.GetFileName(modRoot.TrimEnd('\\')) + ".dll";
@@ -180,7 +180,7 @@ public static class ModBuilder
         return result;
     }
 
-    public static List<string> BuildReferences(string root, string version, string gameDir)
+    public static List<string> BuildReferences(string root, string version, string gameDir, IEnumerable<string>? extraRefs = null)
     {
         var refs = new List<string>();
         if (version.StartsWith("1.7", StringComparison.Ordinal))
@@ -210,6 +210,9 @@ public static class ModBuilder
 
         var harmony = FindHarmony(root, version);
         if (harmony != null) refs.Add(harmony);
+        if (extraRefs != null)
+            foreach (var r in extraRefs)
+                if (!string.IsNullOrWhiteSpace(r) && File.Exists(r)) refs.Add(r);
         return refs;
     }
 }
