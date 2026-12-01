@@ -3,6 +3,8 @@ layout: default
 title: Compatibility layer
 ---
 
+**English** | [中文](compatibility-layer-zh.md)
+
 # How 1.6 mods run on 1.7, and why old saves keep loading
 
 Most of this page exists because the obvious explanation ("RimWorld 1.7 changed the API") is not the one that actually breaks things. The failures below are the ones that cost real hours on a 627-mod install.

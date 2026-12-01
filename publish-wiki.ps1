@@ -24,15 +24,24 @@ if ($LASTEXITCODE -ne 0) {
 
 # docs/ file -> wiki page name
 $map = [ordered]@{
-    'index.md'               = 'Home.md'
-    'getting-started.md'     = 'Getting-Started.md'
-    'troubleshooting.md'     = 'Troubleshooting.md'
-    'cookbook.md'            = 'Cookbook.md'
-    'compatibility-layer.md' = 'Compatibility-Layer.md'
-    'compat-mods.md'         = 'Compatible-Mods.md'
-    'external-tools.md'      = 'External-Tools.md'
-    'security.md'            = 'Security.md'
-    'faq.md'                 = 'FAQ.md'
+    'index.md'                  = 'Home.md'
+    'index-zh.md'               = 'Home-zh.md'
+    'getting-started.md'        = 'Getting-Started.md'
+    'getting-started-zh.md'     = 'Getting-Started-zh.md'
+    'troubleshooting.md'        = 'Troubleshooting.md'
+    'troubleshooting-zh.md'     = 'Troubleshooting-zh.md'
+    'cookbook.md'               = 'Cookbook.md'
+    'cookbook-zh.md'            = 'Cookbook-zh.md'
+    'compatibility-layer.md'    = 'Compatibility-Layer.md'
+    'compatibility-layer-zh.md' = 'Compatibility-Layer-zh.md'
+    'compat-mods.md'            = 'Compatible-Mods.md'
+    'compat-mods-zh.md'         = 'Compatible-Mods-zh.md'
+    'external-tools.md'         = 'External-Tools.md'
+    'external-tools-zh.md'      = 'External-Tools-zh.md'
+    'security.md'               = 'Security.md'
+    'security-zh.md'            = 'Security-zh.md'
+    'faq.md'                    = 'FAQ.md'
+    'faq-zh.md'                 = 'FAQ-zh.md'
 }
 
 $written = 0

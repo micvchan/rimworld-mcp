@@ -4,7 +4,14 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
-Nothing yet.
+### Added — the docs are bilingual
+
+Every page under `docs/` now exists in English and Chinese, with a `**English** | [中文](...)` switch at the top of each. English pages keep their existing filenames, so all nine existing GitHub Pages URLs (`compat-mods.html` etc.) still resolve; the Chinese pages are `*-zh.md`.
+
+- Chinese counterparts: `index-zh.md`, `getting-started-zh.md`, `troubleshooting-zh.md`, `cookbook-zh.md`, `compatibility-layer-zh.md`, `compat-mods-zh.md`, `external-tools-zh.md`, `security-zh.md`, `faq-zh.md`.
+- `getting-started.md` and `troubleshooting.md` had only ever been written in Chinese; both now exist in English as well, and the Chinese body moved to the `-zh` file rather than being lost.
+- `publish-wiki.ps1` maps all 18 files, so the wiki gets `Home-zh`, `Compatible-Mods-zh` etc. next to the English pages.
+- `troubleshooting.md` gained two entries that cost real time here: the 40,000-files / 3.3 GB junction miscount, and how to allowlist a preloader without suppressing the executable category.
 
 ## [0.3.0] — 2026-12-01
 

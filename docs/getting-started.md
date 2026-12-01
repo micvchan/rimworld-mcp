@@ -1,24 +1,26 @@
-# 上手
+**English** | [中文](getting-started-zh.md)
 
-## 1. 确认目录结构
+# Getting started
 
-工具假设你的游戏目录长这样：
+## 1. Check the directory layout
+
+The tools assume your install looks like this:
 
 ```
 E:\RimWorld\
 ├── 1.6\
-│   ├── RimWorldWin64_Data\Managed\   ← 1.6 的引用程序集在这
+│   ├── RimWorldWin64_Data\Managed\   ← 1.6 reference assemblies live here
 │   └── Mods\
 ├── 1.7\
-│   ├── Assembly-CSharp.dll            ← 1.7 直接把程序集放在根目录
+│   ├── Assembly-CSharp.dll           ← 1.7 keeps assemblies at the root
 │   ├── UnityStubs.dll
 │   └── Mods\
-└── _State\                            ← 工具自己生成的缓存，可随时删
+└── _State\                           ← cache the tools create; delete any time
 ```
 
-如果你的目录不是这个形状，用 `RIMWORLD_ROOT` 指过去就行，只要它下面有 `1.6` 或 `1.7`。
+If yours looks different, point `RIMWORLD_ROOT` at it — it only needs a `1.6` or `1.7` folder underneath.
 
-## 2. 编译
+## 2. Build
 
 ```powershell
 dotnet build -c Release src/RimworldLogMCP
@@ -26,17 +28,17 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-三个都是独立的 `net8.0` 控制台程序，输出在各自的 `bin\Release\net8.0\`。
+All three are standalone `net8.0` console apps; output lands in each project's `bin\Release\net8.0\`.
 
-## 3. 配置
+## 3. Configure
 
-复制 `config/mcp.example.json`，把路径和 `RIMWORLD_ROOT` 改成自己的，粘进 MCP 客户端配置。
+Copy `config/mcp.example.json`, edit the paths and `RIMWORLD_ROOT`, and paste it into your MCP client config.
 
-Windows 上建议用 `dotnet xxx.dll` 而不是 exe，升级 .NET 后不会因为 exe 绑定旧运行时失效。
+On Windows, prefer `dotnet xxx.dll` over the `.exe`: an exe pinned to an older runtime stops working after a .NET upgrade, a dll does not.
 
-## 4. 自检
+## 4. Self-check
 
-调用 `rimworld-build` 的 `config` 工具。输出长这样：
+Call the `config` tool on `rimworld-build`. Output looks like:
 
 ```json
 {
@@ -49,18 +51,18 @@ Windows 上建议用 `dotnet xxx.dll` 而不是 exe，升级 .NET 后不会因�
 }
 ```
 
-`exists` 全是 true 就说明配置对了。
+Every `exists` true means the wiring is right.
 
-## 5. 第一次跑会慢
+## 5. The first run is slow
 
-`check_mod` 第一次需要扫全模组 DLL 建类型索引，几百个模组大约几秒到十几秒。之后命中缓存是毫秒级。索引存在 `_State` 下，删了会重建。
+`check_mod` builds a type index over every mod DLL on first use — a few seconds to half a minute on a few hundred mods. After that it's cache hits, milliseconds. The index lives under `_State`; delete it and it rebuilds.
 
-## 6. 典型用法
+## 6. Typical use
 
-**看日志**：先 `list_logs` 确认读哪一份，再 `log_summary`，看 `byMod` 里谁在刷屏。
+**Reading logs:** `list_logs` to pick the file, then `log_summary`, then look at `byMod` to see who's flooding.
 
-**改完验证**：改动前 `log_summary` 存一份，重启游戏复现，再 `log_diff` 对比，只看新增的错误。
+**Verifying a change:** save a `log_summary` before, restart and reproduce, then `log_diff` — only new errors come back.
 
-**编译+体检**：`list_projects` 看哪些工程源码比 DLL 新，`build_mod` 编，`api_check` 查，`install_dll` 装。
+**Build and check:** `list_projects` shows which source is newer than its DLL, `build_mod` compiles, `api_check` verifies, `install_dll` installs.
 
-**批量评估升级风险**：对每个可疑 DLL 跑 `api_check`，`byCode` 里的分布能直接看出问题是缺类型、缺成员还是签名漂移。
+**Bulk upgrade risk:** run `api_check` per suspicious DLL; the distribution in `byCode` tells you immediately whether you're missing a type, a member, or a signature.

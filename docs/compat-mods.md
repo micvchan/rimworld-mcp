@@ -3,6 +3,8 @@ layout: default
 title: Compatible mods by category
 ---
 
+**English** | [中文](compat-mods-zh.md)
+
 # Compatible mods, by category
 
 A mod is only "compatible" in relation to something. What matters for these tools is **what a mod changes on disk** — that is the thing a static check can see, describe, and work around.

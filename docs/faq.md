@@ -3,6 +3,8 @@ layout: default
 title: FAQ
 ---
 
+**English** | [中文](faq-zh.md)
+
 # FAQ
 
 ## Does it need the game running?

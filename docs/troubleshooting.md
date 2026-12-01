@@ -1,47 +1,66 @@
-# 常见问题
+**English** | [中文](troubleshooting-zh.md)
 
-## 报错「找不到 RimWorld 目录」
+# Troubleshooting
 
-没设 `RIMWORLD_ROOT`，自动探测也没找到带 `1.6` / `1.7` 子目录的路径。
+## "Cannot find the RimWorld directory"
 
-设置环境变量，或者在 MCP 客户端的 `env` 里加：
+`RIMWORLD_ROOT` isn't set, and autodetection found nothing with a `1.6` or `1.7` folder under it.
+
+Set the environment variable, or add it to the MCP client's `env`:
 
 ```json
 "env": { "RIMWORLD_ROOT": "E:\\RimWorld" }
 ```
 
-然后跑 `config` 工具确认。
+Then call `config` to confirm.
 
-## 报错「找不到 Steam 目录」
+## "Cannot find the Steam directory"
 
-自动探测只覆盖常见安装位置。装在别的盘就显式给：
+Autodetection only covers the usual install locations. On another drive, be explicit:
 
 ```json
 "env": { "RIMWORLD_STEAM": "F:\\SteamLibrary" }
 ```
 
-## 索引建得很慢 / 结果里少了模组
+## The index is slow, or mods are missing from results
 
-索引扫两个地方：`<RIMWORLD_ROOT>\<版本>\Mods` 与本地自建模组目录。如果你的模组在别处，用 `RIMWORLD_MODS` 指过去。
+The index covers two places: `<RIMWORLD_ROOT>\<version>\Mods` and your local mod folder. If your mods live elsewhere, point `RIMWORLD_MODS` at them.
 
-索引有缓存，模组 DLL 没变时会直接复用。新增或更新模组后会自动增量，不用手动清。
+The index is cached and reused while mod DLLs are unchanged. Adding or updating a mod goes incremental automatically — no manual clearing.
 
-## 误报「找不到某类型」
+## False "type not found"
 
-先看 `warn` 还是 `error`：
+Check whether it says `warn` or `error`:
 
-- `warn` + 类型名带别的模组前缀：多半是可选兼容补丁引用了你没装的模组，正常
-- `error` + 类型名是你熟悉的原版类型：可能是该类型被你装的某个前置模组替换了，用 `type_info` 查一下目标版本里到底有没有
-- 参数个数对但类型报不符：这是真的签名漂移，看报错里给出的目标版本签名
+- `warn` with another mod's prefix in the type name — usually an optional compat patch referencing a mod you don't have. Normal.
+- `error` on a vanilla type you recognise — something you have installed may have replaced it. Use `type_info` to see what actually exists in the target version.
+- Right arity but wrong types — that's real signature drift; the message gives you the target-version signature.
 
-## 编译时找不到引用程序集
+## No reference assemblies at build time
 
-1.7 的程序集直接在游戏根目录，1.6 的在 `RimWorldWin64_Data\Managed`。如果 `config` 里 `hasAssembly` 是 false，说明该版本目录不完整（Steam 里补一次完整性验证）。
+1.7 keeps its assemblies at the game root; 1.6 has them in `RimWorldWin64_Data\Managed`. If `config` shows `hasAssembly: false`, that version folder is incomplete — verify the install in Steam.
 
-## 工具调用直接失败，只有一句「An error occurred」
+## The call just fails with "An error occurred"
 
-MCP 客户端会把异常详情吃掉。看客户端的 server 日志（stderr），里面会有完整堆栈，第一条通常就是路径问题。
+The MCP client swallows exception detail. Read the server log (stderr) in the client; the full stack is there, and the first line is usually a path problem.
 
-## 想彻底重来
+## The scan reports 40,000 files / 3.3 GB
 
-删掉 `<RIMWORLD_ROOT>\_State\`，下次调用会重建。不会动游戏文件、模组文件和存档。
+Known bug in 0.2.x, fixed in 0.3.0. The numeric-only folders under `<version>\Mods\` are usually junctions into `steamapps\workshop\content\294100\<id>`; the old scan followed them and walked the entire workshop tree a second time. Directory-level reparse points are now recorded as `link` and not entered. Same machine: 40,000 files / 3.3 GB before, 36,888 files / 1.66 GB after — identical to `Get-ChildItem -Recurse -File -Force`.
+
+## The scan flags a preloader as suspicious
+
+Some performance mods (e.g. `QWQ.PerformanceEX`) deliberately put DLLs and executables under `Preloader\` and `Native\` — they must load before the game's own assemblies, or must sit outside `Assemblies\`. That's design, not contamination.
+
+Don't suppress the whole `executable` category for it. Write an allow-list:
+
+```
+# <RIMWORLD_ROOT>\_State\scan_allow.txt
+Preloader\FastStartPreloader
+```
+
+One path substring per line, case-insensitive, merged into every `scan_mod` call. Whatever is still visible afterwards is what you haven't vouched for.
+
+## Start over
+
+Delete `<RIMWORLD_ROOT>\_State\`; the next call rebuilds it. Game files, mods and saves are untouched.

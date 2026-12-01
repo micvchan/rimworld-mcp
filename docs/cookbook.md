@@ -3,6 +3,8 @@ layout: default
 title: Cookbook
 ---
 
+**English** | [中文](cookbook-zh.md)
+
 # Cookbook
 
 Real tasks, the exact call, and how to read what comes back. Nothing here is hypothetical — each one is a situation that made someone build this.
