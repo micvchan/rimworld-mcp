@@ -41,7 +41,8 @@ internal sealed class CatalogCache
 public sealed class LoadoutCatalog
 {
     /// <summary>缓存结构版本：改了 ModMeta 的字段就 +1，让旧缓存自动失效而不是读出半份数据。</summary>
-    internal const int CatalogCacheSchema = 2;
+    // 3：版本化依赖只认 v<目标版本> 那一段（2 及更早会把所有版本并集套上去）
+    internal const int CatalogCacheSchema = 3;
 
     private static readonly Dictionary<string, LoadoutCatalog> Shared = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object Gate = new();
@@ -265,27 +266,32 @@ public sealed class LoadoutCatalog
                 if (!string.IsNullOrWhiteSpace(id)) meta.Dependencies.Add(id.Trim());
             }
 
-            // 版本化依赖：优先取当前版本的段，没有则取所有版本并集
-            var byVersion = r.Element("modDependenciesByVersion");
-            if (byVersion != null)
+            // 版本化声明只认当前版本那一段。以前找不到 v<目标版本> 时会把「所有版本并集」套上去，
+            // 结果 Elite Bionics Framework（About.xml 里只有 v1.0–v1.5）在 1.7 上凭空多出一条
+            // HugsLib 依赖：archo 的 problems 不报，模组自己也写着 HugsLib 是 optional。
+            // 缺段就是没有——modDependenciesByVersion 存在的意义就是让各版本各说各话。
+            static IEnumerable<XElement> VersionScoped(XElement metaRoot, string element, string ver) =>
+                metaRoot.Element(element)?.Element("v" + ver)?.Elements("li") ?? Enumerable.Empty<XElement>();
+
+            foreach (var li in VersionScoped(r, "modDependenciesByVersion", version))
             {
-                var section = byVersion.Element("v" + version);
-                var sections = section != null ? new[] { section } : byVersion.Elements().ToArray();
-                foreach (var s in sections)
-                    foreach (var li in s.Elements("li"))
-                    {
-                        var id = (string?)li.Element("packageId");
-                        if (!string.IsNullOrWhiteSpace(id) && !meta.Dependencies.Contains(id.Trim()))
-                            meta.Dependencies.Add(id.Trim());
-                    }
+                var id = (string?)li.Element("packageId");
+                if (!string.IsNullOrWhiteSpace(id) && !meta.Dependencies.Contains(id.Trim()))
+                    meta.Dependencies.Add(id.Trim());
             }
 
             foreach (var x in r.Element("loadAfter")?.Elements("li") ?? Enumerable.Empty<XElement>())
                 if (!string.IsNullOrWhiteSpace(x.Value)) meta.LoadAfter.Add(x.Value.Trim());
+            foreach (var x in VersionScoped(r, "loadAfterByVersion", version))
+                if (!string.IsNullOrWhiteSpace(x.Value) && !meta.LoadAfter.Contains(x.Value.Trim()))
+                    meta.LoadAfter.Add(x.Value.Trim());
             foreach (var x in r.Element("forceLoadAfter")?.Elements("li") ?? Enumerable.Empty<XElement>())
                 if (!string.IsNullOrWhiteSpace(x.Value) && !meta.LoadAfter.Contains(x.Value.Trim())) meta.LoadAfter.Add(x.Value.Trim());
             foreach (var x in r.Element("loadBefore")?.Elements("li") ?? Enumerable.Empty<XElement>())
                 if (!string.IsNullOrWhiteSpace(x.Value)) meta.LoadBefore.Add(x.Value.Trim());
+            foreach (var x in VersionScoped(r, "loadBeforeByVersion", version))
+                if (!string.IsNullOrWhiteSpace(x.Value) && !meta.LoadBefore.Contains(x.Value.Trim()))
+                    meta.LoadBefore.Add(x.Value.Trim());
             foreach (var x in r.Element("incompatibleWith")?.Elements("li") ?? Enumerable.Empty<XElement>())
                 if (!string.IsNullOrWhiteSpace(x.Value)) meta.IncompatibleWith.Add(x.Value.Trim());
         }

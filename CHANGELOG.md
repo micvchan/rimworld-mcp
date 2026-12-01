@@ -17,6 +17,14 @@ RimArcho runs its own MCP server over the same `ModsConfig.xml`. Until now the o
 
 Verified against a live install with archo present: `sort_apply{confirm:true}` returned `managed_by_rimarcho` and left `ModsConfig.xml` at 24,724 B / `21:05:03` untouched; `check_load_order` returned `active: 620, errors: 4` with `authority`; `sort_plan` returned `beforeCount: 626, afterCount: 626, moveCount: 0` with `rimArchoNote`. The `overrideRimArcho` landing path is implemented but was not exercised — writing a load order nobody asked to change is not a test.
 
+### Fixed — version-scoped dependencies stopped leaking across versions, and `strict` stopped being a hidden switch
+
+`check_load_order` reported Elite Bionics Framework as requiring HugsLib on 1.7. It does not: that dependency lives in `modDependenciesByVersion` under `v1.0`–`v1.5` only, and the mod's own text calls HugsLib optional. The catalog applied the union of every version section whenever the target version had none, so 1.7 inherited a v1.5-era requirement. Now only `<v1.7>` counts and a missing section means "no version-scoped declarations"; `loadAfterByVersion` / `loadBeforeByVersion` follow the same rule and are read at all for the first time. Cache schema bumped to 3, so an old catalog is rebuilt instead of quietly reused with the old parse.
+
+The other half of the same confusion: `check_load_order` said three errors while `sort_plan` said `moveCount: 0`. That is the default mode, not a bug — About.xml constraints are advisory unless the script runs `-Strict`. The switch existed in the script and was not reachable from the MCP; `sort_plan` and `sort_apply` now take `strict`. Measured on the same 626-mod install: default 0 moves, `strict` 608 moves plus three broken dependency cycles — which is the argument for the default, now visible instead of implied.
+
+Verified: `check_load_order` went from 4 errors to 3 with the parser fix, the vanished one being the false positive that RimArcho's `problems` had never reported either.
+
 ### Changed — dependencies are bumped only where they are exercised
 
 `ZstdSharp.Port` 0.8.5 → 0.9.1 went in after decompressing the same 75 MB zstd save with byte-identical output. `Microsoft.Extensions.Hosting` 11.0.0 was declined three times in one month (#3, #4, #5), and the reason is worth keeping: it is the .NET 10 line, these projects are `net8.0`, and `ModelContextProtocol` 2.4 pins `Extensions` 8.x — so taking it is a retarget of all three servers at once, not a version bump. `dependabot.yml` now ignores semver-major `Microsoft.Extensions.*`; the PRs were closed with that reasoning rather than merged into an untested runtime mix.

@@ -23,7 +23,7 @@ public static class SortRunner
     public static SortRunResult Run(
         string root, string version,
         string modsConfigPath,
-        bool apply, bool tiered, bool saveBaseline, bool force,
+        bool apply, bool tiered, bool saveBaseline, bool force, bool strict,
         int timeoutMs = 240000)
     {
         var script = ScriptPath(root, version);
@@ -44,6 +44,8 @@ public static class SortRunner
         if (File.Exists(baseline)) args.Append(" -Baseline ").Append(Quote(baseline));
         if (apply) args.Append(" -Apply");
         if (tiered) args.Append(" -Tiered");
+        // 默认模式把 About.xml 的依赖/loadAfter 当警告；-Strict 才当硬约束去搬动。
+        if (strict) args.Append(" -Strict");
         if (saveBaseline) args.Append(" -SaveBaseline");
         if (force) args.Append(" -Force");
 

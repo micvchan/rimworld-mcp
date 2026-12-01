@@ -216,6 +216,7 @@ internal static class LoadoutTools
     public static string SortPlan(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("用旧的 tier 大重排模式，默认 false（基线最小位移）")] bool tiered = false,
+        [Description("把 About.xml 声明的依赖/loadAfter 当硬约束，默认 false（只警告、不搬动）")] bool strict = false,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -229,7 +230,7 @@ internal static class LoadoutTools
         try
         {
             File.Copy(cat.ModsConfigPath, tmpCfg, true);
-            var run = SortRunner.Run(r, version, tmpCfg, apply: true, tiered: tiered, saveBaseline: false, force: true);
+            var run = SortRunner.Run(r, version, tmpCfg, apply: true, tiered: tiered, saveBaseline: false, force: true, strict: strict);
             var newIds = LoadoutCatalog.ReadActiveIds(tmpCfg, out _);
             var before = cat.ActiveIds;
 
@@ -251,6 +252,7 @@ internal static class LoadoutTools
             {
                 version,
                 tiered,
+                strict,
                 exitCode = run.ExitCode,
                 scriptAppliedToCopy = run.Applied,
                 beforeCount = before.Count,
@@ -280,6 +282,7 @@ internal static class LoadoutTools
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("必须显式传 true 才执行写操作")] bool confirm = false,
         [Description("用旧的 tier 大重排模式，默认 false")] bool tiered = false,
+        [Description("把 About.xml 声明的依赖/loadAfter 当硬约束去搬动，默认 false（基线最小位移，只警告）")] bool strict = false,
         [Description("游戏在运行时也强制写入，默认 false（不建议）")] bool force = false,
         [Description("RimArcho 管理这份 ModsConfig 时也照写，默认 false；写完要在 RimArcho 里重新读取配置")] bool overrideRimArcho = false,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
@@ -311,7 +314,7 @@ internal static class LoadoutTools
             });
 
         var before = cat.ActiveIds.ToList();
-        var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: true, tiered: tiered, saveBaseline: false, force: force);
+        var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: true, tiered: tiered, saveBaseline: false, force: force, strict: strict);
         var after = LoadoutCatalog.ReadActiveIds(cat.ModsConfigPath, out _);
 
         var moves = 0;
@@ -321,6 +324,7 @@ internal static class LoadoutTools
         return Json(new
         {
             version,
+            strict,
             exitCode = run.ExitCode,
             applied = run.Applied,
             backup = string.IsNullOrEmpty(run.BackupPath) ? null : run.BackupPath,
@@ -355,7 +359,7 @@ internal static class LoadoutTools
 
         var r = Root(root);
         var cat = LoadoutCatalog.Build(r, version, force: true);
-        var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: false, tiered: false, saveBaseline: true, force: true);
+        var run = SortRunner.Run(r, version, cat.ModsConfigPath, apply: false, tiered: false, saveBaseline: true, force: true, strict: false);
         var saved = run.StdOut.Contains("基線") || run.StdOut.Contains("基线") || run.StdOut.Contains("baseline", StringComparison.OrdinalIgnoreCase);
 
         // 基线成立的同时记一份内容指纹：以后哪个模组的 DLL 变了、或者同一个 packageId 冒出第二份，

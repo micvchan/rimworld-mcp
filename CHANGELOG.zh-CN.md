@@ -19,6 +19,14 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 实测（本机确实装着 archo）：`sort_apply{confirm:true}` 返回 `managed_by_rimarcho`，`ModsConfig.xml` 仍是 24,724 B / `21:05:03` 未被改动；`check_load_order` 返回 `active: 620, errors: 4` 并带 `authority`；`sort_plan` 返回 `beforeCount: 626, afterCount: 626, moveCount: 0` 并带 `rimArchoNote`。`overrideRimArcho` 的落盘路径已实现但没实跑——去改一份没人要求改的加载顺序，不叫测试。
 
+### 修正 — 版本化依赖不再串版本，`strict` 也不再是藏起来的开关
+
+`check_load_order` 一直报 Elite Bionics Framework 在 1.7 上依赖 HugsLib。它不依赖：那条依赖写在 `modDependenciesByVersion` 的 `v1.0`–`v1.5` 里，模组自己的说明也写着 HugsLib 是 optional。原因是目标版本没有对应段时，代码拿「所有版本段的并集」兜底，于是 1.7 凭空继承了 v1.5 时代的要求。现在只认 `<v1.7>`，缺段就是没有；`loadAfterByVersion` / `loadBeforeByVersion` 走同一条规则，而且是第一次被真正读进来。缓存 schema 升到 3，旧目录会被重建而不是悄悄沿用旧解析结果。
+
+同一件事的另一半：`check_load_order` 说 3 个错误，`sort_plan` 说 `moveCount: 0`。那不是 bug，是默认模式——About.xml 的约束只有加 `-Strict` 才是硬的。这个开关脚本里有、MCP 里没有，现在 `sort_plan` 与 `sort_apply` 都能传 `strict`。在同一套 626 模组的安装上实测：默认 0 位移，`strict` 608 项换位外加断开 3 个依赖环——这正是默认该保守的理由，以前只是没人说出口。
+
+验证：修完 `check_load_order` 的错误从 4 条降到 3 条，消失的那条正是 RimArcho 的 `problems` 也从未报过的假阳性。
+
 ### 变更 — 依赖只在真正用到的地方升
 
 `ZstdSharp.Port` 0.8.5 → 0.9.1 收下了，验证方式是拿同一份 75 MB zstd 存档解压，输出与 0.8.5 逐字节一致。`Microsoft.Extensions.Hosting` 11.0.0 一个月内被拒了三次（#3、#4、#5），理由值得写下来：它是 .NET 10 那条线，这三个工程是 `net8.0`，而 `ModelContextProtocol` 2.4 钉的是 `Extensions` 8.x——所以那不是升版本，是把三个 server 一起重定向。`dependabot.yml` 现在忽略 `Microsoft.Extensions.*` 的 semver-major；那三个 PR 是带着这条理由关掉的，不是并进一个没人测过的运行时混搭里。
