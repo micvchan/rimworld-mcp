@@ -1,0 +1,82 @@
+name: release
+
+# Pushing a v* tag builds the three servers and attaches the merged output
+# to the GitHub Release. Manual runs are allowed so a broken release can be
+# rebuilt without deleting the tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to attach the build to"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build the three servers
+        shell: pwsh
+        run: |
+          foreach ($p in @('src/RimworldLogMCP','src/RimworldLoadoutMCP','src/RimworldBuildMCP')) {
+            dotnet build $p -c Release
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Merge outputs
+        shell: pwsh
+        run: |
+          # Each project ships its own copy of the shared dependencies.
+          # Merge into one directory, keeping the first copy of any file and
+          # failing loudly if two projects produced different content under
+          # the same name — that would mean the projects disagree on versions.
+          $dist = 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $conflict = @()
+          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP')) {
+            $src = Join-Path "src/$p/bin/Release/net8.0" ''
+            Get-ChildItem $src -File | ForEach-Object {
+              $t = Join-Path $dist $_.Name
+              if (Test-Path $t) {
+                if ((Get-FileHash $t).Hash -ne (Get-FileHash $_.FullName).Hash) {
+                  $conflict += $_.Name
+                }
+              } else {
+                Copy-Item $_.FullName $t
+              }
+            }
+          }
+          if ($conflict.Count -gt 0) {
+            Write-Error "Dependency version conflict: $($conflict -join ', ')"
+            exit 1
+          }
+          Get-ChildItem $dist -File | Measure-Object Length -Sum |
+            ForEach-Object { "dist: $($_.Count) files, {0:N2} MB" -f ($_.Sum / 1MB) }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $tag = '${{ inputs.tag }}' }
+          $zip = "rimworld-mcp-$tag-win-x64.zip"
+          Compress-Archive -Path 'dist/*' -DestinationPath $zip -CompressionLevel Optimal
+          "asset=$zip" >> $env:GITHUB_OUTPUT
+          Get-Item $zip | ForEach-Object { "{0} — {1:N2} MB" -f $_.Name, ($_.Length / 1MB) }
+        id: pack
+
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.pack.outputs.asset }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: false
