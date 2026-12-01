@@ -4,6 +4,20 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 **A published release page is immutable; this file is not.** Once a version is out, its body and its asset stay as they were — re-uploading an asset is exactly how v0.3.0 ended up shipping a build that never came from its tag. So a mistake found after publication is fixed *here*: appended to that version's entry, marked `Archive note`. Versions older than the two most recent are folded into the collapsible block near the end, which keeps the current ones readable without deleting history.
 
+A version line can still be **withdrawn** — every page from the first day was deleted on 2026-12-01, tags kept, because four versions cut in six hours describe an evening of packaging rather than four things worth downloading. Withdrawal decides whether a page exists at all; it is not a licence to rewrite one that stays.
+
+### Changed — the day-one release pages were withdrawn
+
+0.1.0 through 0.4.0 were published on 2026-12-01 between 06:34 and 13:05. All four release pages were deleted the same day; the tags remain, so `compare` links and `git log` still resolve, and the four archives are kept offline with the digests recorded here:
+
+- `0.1.0` — 2,283,218 B, `sha256:6bee1668…`
+- `0.2.0` — 2,300,360 B, `sha256:7443119d…`
+- `0.3.0` — 2,305,635 B, `sha256:f2409f9d…` (the master-built one; see its entry below)
+- `0.4.0` — 2,355,887 B, `sha256:f5a7bb02…`
+
+Nothing is published until there is a build worth someone's download, and the decision to publish is the maintainer's, not a side effect of merging. The next version number is picked when that build exists — not inherited from a schedule.
+
+
 ## [Unreleased]
 
 ### Added — RimArcho coexistence, now enforced on the write path
@@ -133,7 +147,7 @@ Every page under `docs/` now exists in English and Chinese, with a `**English** 
 
 ## [0.3.0] — 2026-12-01
 
-> **Archive note (recorded 2026-12-01).** The asset on the v0.3.0 page was rebuilt at 08:33 on publish day by a verification run that checked out the default branch (`a918f88`), not the tag (`17e79bf`), so the zip never matched this entry's code; digest `sha256:f2409f9d…`. The workflow now pins `checkout` to the tag and refuses to touch a published asset — see 0.4.0 above. A footnote was appended to the release body at the time; from 0.4.0 onward a correction like this is recorded here instead of editing a published page.
+> **Archive note (recorded 2026-12-01).** The asset on the v0.3.0 page was rebuilt at 08:33 on publish day by a verification run that checked out the default branch (`a918f88`), not the tag (`17e79bf`), so the zip never matched this entry's code; digest `sha256:f2409f9d…`. The workflow now pins `checkout` to the tag and refuses to touch a published asset — see 0.4.0 above. A footnote was appended to that page's body at the time; the page itself was then withdrawn with the rest of the day-one releases, so this entry is now the only record of it.
 
 ### Added — save-file portability
 
@@ -219,8 +233,8 @@ First public release. Three MCP servers, 20 tools.
 </details>
 
 [Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.4.0
-[0.3.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.3.0
-[0.2.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.2.0
-[0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
+[0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/micvchan/rimworld-mcp/tree/v0.1.0
 

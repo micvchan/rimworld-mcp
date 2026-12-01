@@ -6,6 +6,20 @@
 
 **已发布的 release 页面是不可变的，这个文件不是。** 版本发出去之后，正文和附件都保持原样——重传附件正是 v0.3.0 最后带着一个不从 tag 构建的包发布出去的原因。所以发布之后才发现的错，改在**这里**：追加到那个版本的条目里，标 `Archive note`。比最近两个版本更旧的条目会折进文末的折叠块，这样当前的版本读起来清爽，历史又不用删。
 
+版本线本身可以**下架**——第一天那四个页面在 2026-12-01 全部删掉了，tag 保留，因为六小时里发的四个版本描述的是维护者一个晚上的打包过程，不是四个值得下载的东西。下架决定的是「这个页面存不存在」，不是给「留着的那页可以随便改写」开口子。
+
+### 变更 — 第一天的 release 页面已下架
+
+0.1.0 到 0.4.0 是 2026-12-01 06:34 到 13:05 之间发出去的，四个页面当天全部删除；tag 都在，`compare` 链接和 `git log` 照常能用，四份产物留了本地归档，校验值记在这里：
+
+- `0.1.0` — 2,283,218 B，`sha256:6bee1668…`
+- `0.2.0` — 2,300,360 B，`sha256:7443119d…`
+- `0.3.0` — 2,305,635 B，`sha256:f2409f9d…`（master 构建的那一份，见下面那条）
+- `0.4.0` — 2,355,887 B，`sha256:f5a7bb02…`
+
+在有「值得别人下载」的构建之前，不发布；发不发由维护者拍板，不是合并的副作用。下一个版本号等那个构建存在时再定，不按计划继承。
+
+
 ## [Unreleased]
 
 ### 新增 — 与 RimArcho 共存，这次在写路径上真的拦住了
@@ -125,7 +139,7 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 ## [0.3.0] — 2026-12-01
 
-> **归档说明（2026-12-01 记）。** v0.3.0 页面上的附件是发布当天 08:33 由一次验证性运行重传的，那一次签出的是默认分支（`a918f88`）而不是 tag（`17e79bf`），所以那个 zip 从来不是这条记录里的代码；校验值 `sha256:f2409f9d…`。工作流现在把 `checkout` 钉在 tag 上、并拒绝碰已发布的附件——见上面 0.4.0。当时是在 release 正文里补了一条脚注；从 0.4.0 起，这类更正记在这里，不再去改已发布的页面。
+> **归档说明（2026-12-01 记）。** v0.3.0 页面上的附件是发布当天 08:33 由一次验证性运行重传的，那一次签出的是默认分支（`a918f88`）而不是 tag（`17e79bf`），所以那个 zip 从来不是这条记录里的代码；校验值 `sha256:f2409f9d…`。工作流现在把 `checkout` 钉在 tag 上、并拒绝碰已发布的附件——见上面 0.4.0。当时在那页正文里补过一条脚注；那页后来跟第一天其他 release 一起下架了，所以这条记录现在只剩下这里。
 
 ### 新增 — 存档可移植性
 
@@ -211,8 +225,8 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 </details>
 
 [Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.4.0
-[0.3.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.3.0
-[0.2.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.2.0
-[0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
+[0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/micvchan/rimworld-mcp/tree/v0.1.0
 
