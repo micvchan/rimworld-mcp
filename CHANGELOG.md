@@ -4,6 +4,15 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — stated AI collaboration, and an issue loop that lives locally
+
+The project is now explicit about how it is built, and the issue tracker is no longer a place the maintainer only visits in a browser.
+
+- `docs/ai-collaboration.md` / `docs/ai-collaboration-zh.md` — who decides, who writes, who verifies, what the assistant is not allowed to claim, and what that means for anyone filing an issue. Linked from both READMEs and published to the wiki as `AI-Collaboration` / `AI-Collaboration-zh`.
+- README badge + a short block above the fold in `README.md` and `README.zh-CN.md`.
+- `sync-issues.ps1` — pulls every issue and its comments into `<RIMWORLD_ROOT>\_State\issues\` as `INDEX.md` + one markdown file per issue, so triage and fixes happen against the real code. The same script replies (`-Reply <n> -Body ...` / `-BodyFile`), closes (`-Close <n>`), and can prefix a reply with an "AI drafted, maintainer confirmed" note (`-AiDrafted`) so the promise on that page is mechanically true rather than a habit.
+- Issue content deliberately lands **outside** the repository: it is other people's words, not project source.
+
 ### Added — the docs are bilingual
 
 Every page under `docs/` now exists in English and Chinese, with a `**English** | [中文](...)` switch at the top of each. English pages keep their existing filenames, so all nine existing GitHub Pages URLs (`compat-mods.html` etc.) still resolve; the Chinese pages are `*-zh.md`.

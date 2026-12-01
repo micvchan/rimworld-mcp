@@ -5,12 +5,15 @@
 [![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
 [![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
+[![AI](https://img.shields.io/badge/AI-assisted%20development-8A2BE2)](docs/ai-collaboration.md)
 
 Three standalone [MCP](https://modelcontextprotocol.io) servers that turn the slowest parts of RimWorld mod troubleshooting into tool calls: **read logs, audit loadouts, build mods, check APIs**.
 
 Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 installed side by side, one broken type flooding the log with thousands of lines, and every config change costing a game launch to verify.
 
 > Unofficial project, not affiliated with Ludeon Studios. You need your own legitimate copy of RimWorld.
+
+> **Built with AI.** This project — the three servers, the tests, the documentation, and the replies in the issue tracker — is developed jointly by a human maintainer and an AI assistant. The human owns the decisions, the acceptance criteria and the final review; the assistant writes most of the code and the prose. [How the split works, and what it means when you open an issue →](docs/ai-collaboration.md)
 
 ## The three servers
 
