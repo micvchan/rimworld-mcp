@@ -128,6 +128,18 @@ $sb.Add('AI-assisted project. Every page exists in both languages; the `-zh` suf
 Set-Content -LiteralPath (Join-Path $wiki '_Sidebar.md') -Value ($sb -join "`n") -Encoding UTF8
 $written++
 
+# --- footer --------------------------------------------------------------
+# Shown under the body of every page. One line on purpose: it is read after
+# the article, not instead of it.
+$footer = @(
+    'AI-assisted project · MIT · Maintainer [micvchan](https://github.com/micvchan)'
+    ('— before filing an issue, read [Issue triage](' + (WikiPage 'issue-triage.md') + ') / [Issue 处理规范](' + (WikiPage 'issue-triage-zh.md') + ').')
+    'Replies drafted by the assistant say so.'
+) -join ' '
+
+Set-Content -LiteralPath (Join-Path $wiki '_Footer.md') -Value $footer -Encoding UTF8
+$written++
+
 Push-Location $wiki
 try {
     # A fresh clone into %TEMP% does not inherit any identity; set it locally
