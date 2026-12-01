@@ -94,6 +94,21 @@ $issues = $json | ConvertFrom-Json
 if (-not $issues) {
     $empty = "无 issue（state=$state）。仓库当前没有待处理条目。`n"
     Set-Content -LiteralPath (Join-Path $OutDir 'INDEX.md') -Value $empty -Encoding UTF8
+
+    $triagePath0 = Join-Path $OutDir 'TRIAGE.md'
+    if (-not (Test-Path $triagePath0)) {
+        @(
+            '# Issue 分诊台账'
+            ''
+            '规则见 https://github.com/micvchan/rimworld-mcp/wiki/Issue-Triage-zh'
+            ''
+            '状态：`待分诊` → `已定位` → `已修待验证` → `已修` / `不修`'
+            ''
+            '| # | 类型 | 阻塞或影响 | 我们的方案 | 状态 | 回复 |'
+            '| --- | --- | --- | --- | --- | --- |'
+        ) | Set-Content -LiteralPath $triagePath0 -Encoding UTF8
+    }
+
     "无 issue。输出目录：$OutDir"
     return
 }
@@ -138,6 +153,58 @@ foreach ($i in ($issues | Sort-Object number)) {
 }
 
 Set-Content -LiteralPath (Join-Path $OutDir 'INDEX.md') -Value $idx.ToString() -Encoding UTF8
+
+# ---------- triage ledger ----------
+# Created once, appended to afterwards. Never rewritten: the columns that matter
+# (type / what it blocks / our answer / state) are filled in by hand, and an
+# overwrite would silently erase the decisions.
+
+$triagePath = Join-Path $OutDir 'TRIAGE.md'
+$open = $issues | Where-Object { $_.state -eq 'OPEN' } | Sort-Object number
+
+if (-not (Test-Path $triagePath)) {
+    $t = New-Object System.Text.StringBuilder
+    [void]$t.AppendLine('# Issue 分诊台账')
+    [void]$t.AppendLine('')
+    [void]$t.AppendLine("规则见 https://github.com/micvchan/rimworld-mcp/wiki/Issue-Triage-zh")
+    [void]$t.AppendLine('')
+    [void]$t.AppendLine('状态：`待分诊` → `已定位` → `已修待验证` → `已修` / `不修`')
+    [void]$t.AppendLine('')
+    [void]$t.AppendLine('| # | 类型 | 阻塞或影响 | 我们的方案 | 状态 | 回复 |')
+    [void]$t.AppendLine('| --- | --- | --- | --- | --- | --- |')
+    foreach ($i in $open) {
+        [void]$t.AppendLine("| #$($i.number) | | $($i.title) | | 待分诊 | - |")
+    }
+    Set-Content -LiteralPath $triagePath -Value $t.ToString() -Encoding UTF8
+    "已创建分诊台账：$triagePath（$($open.Count) 条）"
+} else {
+    $lines = Get-Content -LiteralPath $triagePath
+    $known = New-Object System.Collections.Generic.HashSet[int]
+    foreach ($l in $lines) {
+        $m = [regex]::Match($l, '^\|\s*#(\d+)\s*\|')
+        if ($m.Success) { [void]$known.Add([int]$m.Groups[1].Value) }
+    }
+    $new = $open | Where-Object { -not $known.Contains($_.number) }
+    if ($new) {
+        # insert after the last table row so the markdown table stays contiguous
+        $lastRow = -1
+        for ($k = 0; $k -lt $lines.Count; $k++) { if ($lines[$k] -match '^\|') { $lastRow = $k } }
+        if ($lastRow -lt 0) { $lastRow = $lines.Count - 1 }
+        $insert = @($new | ForEach-Object { "| #$($_.number) | | $($_.title) | | 待分诊 | - |" })
+        $out = @()
+        if ($lastRow -ge 0) {
+            $out += $lines[0..$lastRow]
+            $out += $insert
+            if ($lastRow + 1 -lt $lines.Count) { $out += $lines[($lastRow + 1)..($lines.Count - 1)] }
+        } else {
+            $out = $lines + $insert
+        }
+        Set-Content -LiteralPath $triagePath -Value ($out -join "`n") -Encoding UTF8
+        "台账追加 $($new.Count) 条：$((($new | ForEach-Object { "#$($_.number)" }) -join ', '))"
+    } else {
+        '台账无新增条目'
+    }
+}
 
 "同步 $($issues.Count) 条 issue → $OutDir"
 $issues | Sort-Object number | ForEach-Object {

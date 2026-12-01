@@ -42,6 +42,8 @@ $map = [ordered]@{
     'security-zh.md'            = 'Security-zh.md'
     'ai-collaboration.md'       = 'AI-Collaboration.md'
     'ai-collaboration-zh.md'    = 'AI-Collaboration-zh.md'
+    'issue-triage.md'           = 'Issue-Triage.md'
+    'issue-triage-zh.md'        = 'Issue-Triage-zh.md'
     'faq.md'                    = 'FAQ.md'
     'faq-zh.md'                 = 'FAQ-zh.md'
 }

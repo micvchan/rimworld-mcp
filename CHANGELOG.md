@@ -4,6 +4,14 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — a reply standard, and a triage ledger
+
+A reply that only asks for more information is now a documented failure mode, not a style choice.
+
+- `docs/issue-triage.md` / `docs/issue-triage-zh.md` (wiki `Issue-Triage` / `Issue-Triage-zh`) — every issue has to end as **fixed**, **actionable workaround**, or **explicitly not fixing with a reason**. Replies follow a three-part shape: attribution to a concrete code path, a matching answer, and only then a specific one-shot question. If the reporter is blocked by something in this repository, the rule is to fix our side first and reply afterwards, not to make them route around it.
+- `sync-issues.ps1` now maintains `_State\issues\TRIAGE.md`: created once, new rows appended, existing rows never overwritten. Columns: number, type, what it blocks, our answer, state, replied-yet.
+- The ledger is created empty on a repository with no issues, so the mechanism exists before the first report does.
+
 ### Added — stated AI collaboration, and an issue loop that lives locally
 
 The project is now explicit about how it is built, and the issue tracker is no longer a place the maintainer only visits in a browser.
