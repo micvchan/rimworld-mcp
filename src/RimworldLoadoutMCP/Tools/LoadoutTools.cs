@@ -133,12 +133,19 @@ internal static class LoadoutTools
             return Json(new { error = "save_parse_failed", path, message = save.ParseError });
 
         var cat = LoadoutCatalog.Build(r, version);
+        var workshop = WorkshopIndex.Get(r);
         var active = new HashSet<string>(cat.ActiveIds, StringComparer.OrdinalIgnoreCase);
         var inSave = new HashSet<string>(save.ModIds, StringComparer.OrdinalIgnoreCase);
 
         var missingFromConfig = save.ModIds.Where(id => !active.Contains(id)).ToList();
         var extraInConfig = cat.ActiveIds.Where(id => !inSave.Contains(id)).ToList();
-        var notInstalled = missingFromConfig.Where(id => cat.ByPackage(id) == null).ToList();
+
+        bool InModsDir(string id) => cat.ByPackage(id) != null;
+        bool InWorkshop(string id) => !InModsDir(id) && workshop.ByPackage(id) != null;
+        bool Installed(string id) => InModsDir(id) || InWorkshop(id);
+
+        var notInstalled = missingFromConfig.Where(id => !Installed(id)).ToList();
+        var workshopOnly = missingFromConfig.Where(InWorkshop).ToList();
 
         return Json(new
         {
@@ -159,16 +166,39 @@ internal static class LoadoutTools
             missingFromConfig = missingFromConfig.Select(id => new
             {
                 packageId = id,
-                installed = cat.ByPackage(id) != null,
-                name = cat.ByPackage(id)?.Name
+                installed = Installed(id),
+                source = InModsDir(id) ? "mods_dir" : InWorkshop(id) ? "workshop" : "missing",
+                name = cat.ByPackage(id)?.Name ?? workshop.ByPackage(id)?.Name
             }).ToArray(),
             extraInConfig = extraInConfig.Take(30).ToArray(),
             notInstalled,
+            workshopOnly = workshopOnly.Select(id =>
+            {
+                var w = workshop.ByPackage(id)!;
+                return new
+                {
+                    packageId = id,
+                    name = w.Name,
+                    workshopId = w.Folder,
+                    supportedVersions = w.SupportedVersions.ToArray(),
+                    supportsTarget = w.SupportedVersions.Count == 0 || w.SupportedVersions.Contains(version)
+                };
+            }).ToArray(),
+            workshopIndex = new
+            {
+                found = workshop.Found,
+                contentDir = workshop.ContentDir,
+                indexed = workshop.Mods.Count,
+                fromCache = workshop.FromCache,
+                error = workshop.Error
+            },
             verdict = missingFromConfig.Count == 0
                 ? "存档的模组全在启用列表里，可以载入"
                 : notInstalled.Count > 0
                     ? $"有 {notInstalled.Count} 个模组本机没装（或 packageId 变了），载入会缺 Def"
-                    : $"有 {missingFromConfig.Count} 个模组装了但没启用，载入会缺内容"
+                    : workshopOnly.Count > 0
+                        ? $"有 {workshopOnly.Count} 个模组在工坊里有、但没启用；勾上对应的工坊模组即可，不算缺装"
+                        : $"有 {missingFromConfig.Count} 个模组装了但没启用，载入会缺内容"
         });
     }
 
@@ -303,6 +333,240 @@ internal static class LoadoutTools
             stderr = string.IsNullOrWhiteSpace(run.StdErr) ? null : Tail(run.StdErr, 10),
             durationMs = run.DurationMs
         });
+    }
+
+    [McpServerTool(Name = "compat_plan", ReadOnly = true, Idempotent = true),
+     Description("升级体检：把当前模组列表按「从旧版本升到目标版本（默认 1.7）」的可行性分级。数据取自 catalog 元数据 + _State\\build\\audit_<ver>.csv 的 DLL 审计结果。分级：ready 已支持 / dll_clean 可直接升 / xml_versioned 补 LoadFolders / xml_only 纯 XML / dll_risky 签名漂移要实测 / dll_broken 硬缺失升不了。只读，不改任何文件。")]
+    public static string CompatPlan_(
+        [Description("目标游戏版本，默认 1.7")] string version = "1.7",
+        [Description("源版本，仅用于报告文案，默认 1.6")] string fromVersion = "1.6",
+        [Description("扫描源：catalog=当前版本的 Mods 目录（默认）；workshop=工坊里全部模组；也可以直接传目录路径，多个用 ; 分隔")] string source = "catalog",
+        [Description("只看某个分组，如 dll_broken；不传则全部")] string? grade = null,
+        [Description("最多返回多少条明细，默认 40")] int top = 40,
+        [Description("可选：某个存档路径；给了就额外统计这份存档涉及的模组升级风险")] string? save = null,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var src = string.IsNullOrWhiteSpace(source) ? "catalog" : source.Trim();
+        var mods = ResolveSource(src, r, version);
+        var rows = CompatPlan.Build(mods, r, version);
+
+        var byGrade = rows.GroupBy(x => x.Grade)
+            .OrderBy(g => CompatPlan.GradeRank(g.Key))
+            .Select(g => new
+            {
+                grade = g.Key,
+                label = CompatPlan.GradeLabel(g.Key),
+                count = g.Count()
+            }).ToArray();
+
+        var filtered = string.IsNullOrWhiteSpace(grade)
+            ? rows
+            : rows.Where(x => string.Equals(x.Grade, grade, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        object? saveImpact = null;
+        if (!string.IsNullOrWhiteSpace(save) && File.Exists(save))
+        {
+            var info = LoadoutAnalyzer.ReadSave(save!);
+            var inSave = new HashSet<string>(info.ModIds, StringComparer.OrdinalIgnoreCase);
+            var involved = rows.Where(x => inSave.Contains(x.PackageId)).ToList();
+            var missing = info.ModIds.Where(id => rows.All(x => !string.Equals(x.PackageId, id, StringComparison.OrdinalIgnoreCase))).ToList();
+            saveImpact = new
+            {
+                path = save,
+                modCount = info.ModIds.Count,
+                covered = involved.Count,
+                notInCurrentList = missing.Take(20).ToArray(),
+                byGrade = involved.GroupBy(x => x.Grade)
+                    .OrderBy(g => CompatPlan.GradeRank(g.Key))
+                    .Select(g => new { grade = g.Key, label = CompatPlan.GradeLabel(g.Key), count = g.Count() }).ToArray(),
+                blockers = involved.Where(x => x.Grade == "dll_broken")
+                    .Select(x => new { x.PackageId, x.Name, x.Reason }).Take(20).ToArray()
+            };
+        }
+
+        var auditPath = CompatPlan.CsvPath(r, version);
+        return Json(new
+        {
+            version,
+            fromVersion,
+            source = src,
+            total = rows.Count,
+            audit = new
+            {
+                path = auditPath,
+                exists = File.Exists(auditPath),
+                covered = CompatPlan.ReadAudit(r, version).Count,
+                note = File.Exists(auditPath) ? null : "没有审计结果，DLL 分级会全部落到 dll_clean；先跑 build MCP 的 audit_mods"
+            },
+            byGrade,
+            saveImpact,
+            rows = filtered.Take(top).Select(x => new
+            {
+                x.PackageId,
+                x.Name,
+                x.Grade,
+                gradeLabel = CompatPlan.GradeLabel(x.Grade),
+                x.Reason,
+                x.SupportedVersions,
+                x.HasDll,
+                x.DllErrors,
+                x.AuditBuilds,
+                x.MaxErrors,
+                x.HasTargetDir,
+                x.HasLoadFolders,
+                x.HasTargetFolderSection
+            }).ToArray(),
+            verdict = rows.Any(x => x.Grade == "dll_broken")
+                ? $"有 {rows.Count(x => x.Grade == "dll_broken")} 个模组 DLL 引用了 {version} 里不存在的类型/成员，这些是升级的硬阻塞"
+                : "没有硬阻塞，剩下的靠 LoadFolders 映射 + 实测就能推进"
+        });
+    }
+
+    [McpServerTool(Name = "compat_pack", Idempotent = false),
+     Description("生成升级副本：把声明只到旧版本的模组复制一份到 <root>\\_Compat\\<ver>\\，改写副本的 About（补 supportedVersions、名字加 [MICVCHAN 1.7] 前缀，packageId 保持不变）并生成 LoadFolders.xml 做版本目录映射。原模组目录一个字节都不动。默认只处理纯 XML 模组，含 DLL 的需显式 includeDllClean=true。必须传 confirm=true。")]
+    public static string CompatPack_(
+        [Description("目标游戏版本，默认 1.7")] string version = "1.7",
+        [Description("扫描源：workshop / 目录路径 / catalog；多个目录用 ; 分隔")] string source = "workshop",
+        [Description("只处理这些 packageId，逗号分隔；不传则按分级自动挑")] string? packages = null,
+        [Description("把含 DLL 的模组也复制进来（只在审计确认 dll_clean 时才建议开）")] bool includeDllClean = false,
+        [Description("单个模组体积上限，单位 MB，默认 300")] int maxMb = 300,
+        [Description("目标已存在时是否覆盖，默认 false")] bool overwrite = false,
+        [Description("必须显式传 true 才执行写操作")] bool confirm = false,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        if (!confirm)
+            return Json(new
+            {
+                error = "confirmation_required",
+                message = "会在 <root>\\_Compat\\<ver>\\ 下生成副本（不改原模组）。确认请传 confirm=true；先跑 compat_plan 看会处理哪些。"
+            });
+
+        var r = Root(root);
+        var src = string.IsNullOrWhiteSpace(source) ? "workshop" : source.Trim();
+        var mods = ResolveSource(src, r, version);
+
+        if (!string.IsNullOrWhiteSpace(packages))
+        {
+            var want = packages!.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(x => x.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            mods = mods.Where(m => want.Contains(m.PackageId)).ToList();
+        }
+
+        var (made, skipped) = CompatPack.Run(mods, r, version, includeDllClean, maxMb * 1024L * 1024L, overwrite);
+
+        return Json(new
+        {
+            version,
+            source = src,
+            staging = CompatPack.StagingDir(r, version),
+            madeCount = made.Count,
+            skippedCount = skipped.Count,
+            totalMb = made.Sum(x => x.Bytes) / 1024 / 1024,
+            made = made.Select(x => new
+            {
+                x.PackageId,
+                x.Name,
+                x.Target,
+                x.ContentDir,
+                x.Note,
+                sizeMb = x.Bytes / 1024 / 1024,
+                x.LoadFolders
+            }).ToArray(),
+            skipped = skipped.Take(30).ToArray(),
+            next = "副本在 _Compat 下，不会自动进游戏。确认无误后把需要的目录复制进 <root>\\<ver>\\Mods\\，并在模组列表里勾选；同一 packageId 的原模组不要再启用，否则会 duplicate_package_id。"
+        });
+    }
+
+    [McpServerTool(Name = "save_upgrade", Idempotent = false),
+     Description("旧存档迁移：把旧版本存档改成能在目标版本引擎 + 改名后的模组集下载入。做三件事——改 gameVersion、把 modIds 里的老 packageId 重绑到本机同源新 id、写回后回读校验。默认只出计划（dry run），传 confirm=true 才落盘，且落盘前自动备份为 .bak-before-upgrade。")]
+    public static string SaveUpgrade_(
+        [Description("存档 .rws 完整路径；传 latest 则取目标版本 Saves 目录里最新的一个")] string path,
+        [Description("目标游戏版本，默认 1.7")] string version = "1.7",
+        [Description("写入存档的 gameVersion 值；不传则取目标版本 ModsConfig 里的 version")] string? gameVersion = null,
+        [Description("手工映射，格式 old=new,old2=new2；自动同源改名失败时用")] string? map = null,
+        [Description("必须显式传 true 才真正写盘")] bool confirm = false,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var ver = string.IsNullOrWhiteSpace(version) ? "1.7" : version.Trim();
+
+        var target = path?.Trim() ?? "";
+        if (target.Equals("latest", StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.Combine(r, $"{ver}-SaveData", "Saves");
+            if (!Directory.Exists(dir)) return Json(new { error = "saves_not_found", dir });
+            var f = new DirectoryInfo(dir).GetFiles("*.rws").OrderByDescending(x => x.LastWriteTimeUtc).FirstOrDefault();
+            if (f == null) return Json(new { error = "no_save_file", dir });
+            target = f.FullName;
+        }
+        else if (!string.IsNullOrWhiteSpace(target) && !target.Contains('\\') && !target.Contains('/'))
+        {
+            target = Path.Combine(r, $"{ver}-SaveData", "Saves", target.EndsWith(".rws") ? target : target + ".rws");
+        }
+
+        if (string.IsNullOrWhiteSpace(target) || !File.Exists(target))
+            return Json(new { error = "save_not_found", path = target });
+
+        var cat = LoadoutCatalog.Build(r, ver);
+        var gv = string.IsNullOrWhiteSpace(gameVersion) ? cat.ModsConfigVersion : gameVersion!.Trim();
+
+        var manual = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(map))
+            foreach (var pair in map!.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var i = pair.IndexOf('=');
+                if (i > 0) manual[pair[..i].Trim()] = pair[(i + 1)..].Trim();
+            }
+
+        var plan = SaveUpgrade.BuildPlan(target, gv, cat, manual);
+
+        string? backup = null;
+        string? verify = null;
+        if (confirm)
+            (backup, verify) = SaveUpgrade.Commit(target, plan);
+
+        return Json(new
+        {
+            file = target,
+            sizeMb = Math.Round(plan.SizeBytes / 1024.0 / 1024.0, 2),
+            compressed = plan.Compressed,
+            gameVersion = new { from = plan.OriginalGameVersion, to = plan.TargetGameVersion },
+            modCount = plan.ModCount,
+            remapCount = plan.Remaps.Count,
+            remaps = plan.Remaps.Take(50).Select(x => new { from = x.Old, to = x.New, why = x.Why }).ToArray(),
+            unresolvedCount = plan.Unresolved.Count,
+            unresolved = plan.Unresolved.Take(50).ToArray(),
+            written = confirm,
+            backup,
+            verify,
+            next = confirm
+                ? "存档已改。先在 1.7 里试载入；若报缺 Def，用 missing_defs 生成的占位 Def 兜底（下一步能力）。"
+                : "这是 dry run，一个字节都没写。确认清单无误再传 confirm=true。unresolved 里的 id 本机没有同源模组，需手工 map 或补装模组。"
+        });
+    }
+
+    private static List<ModMeta> ResolveSource(string src, string root, string version)
+    {
+        if (src.Equals("catalog", StringComparison.OrdinalIgnoreCase))
+            return LoadoutCatalog.Build(root, version).Mods.ToList();
+
+        if (src.Equals("workshop", StringComparison.OrdinalIgnoreCase))
+            return WorkshopIndex.Get(root).Mods.Select(w => LoadoutCatalog.ReadMeta(w.Dir, version)).ToList();
+
+        var mods = new List<ModMeta>();
+        foreach (var d in src.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Directory.Exists(d)) continue;
+            foreach (var sub in Directory.EnumerateDirectories(d))
+            {
+                var hasAbout = File.Exists(Path.Combine(sub, "About", "About.xml")) ||
+                               File.Exists(Path.Combine(sub, "About.xml"));
+                if (!hasAbout) continue;
+                mods.Add(LoadoutCatalog.ReadMeta(sub, version));
+            }
+        }
+        return mods;
     }
 
     private static string Tail(string s, int lines)

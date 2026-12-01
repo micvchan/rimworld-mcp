@@ -75,6 +75,9 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `sort_plan` | run the sort script in a temp copy and diff the result — the real config is untouched |
 | `sort_apply` | apply sorting (backs up first, refuses while the game is running) |
 | `save_baseline` | record a "known to load" baseline; requires explicit confirmation that the save actually loaded |
+| `compat_plan` | grade every mod for the target version: ready / DLL clean / XML only / needs testing / broken |
+| `compat_pack` | build an upgraded copy of an old mod under `_Compat/<ver>/` — the original is never touched |
+| `save_upgrade` | migrate an old save: rewrite `gameVersion`, rebind legacy `packageId`s, back up, verify by re-reading |
 
 ### rimworld-build
 
@@ -117,6 +120,29 @@ Severity has three levels: `error` will definitely fail at runtime, `warn` needs
 
 `strictVersion=true` (the default) skips DLLs whose path belongs to another version, which matters a lot on a 1.6/1.7 dual install: without it the audit mixed both versions together and produced 11871 errors — noise. With it, 561 DLLs remain and the report is actionable.
 
+## Porting a 1.6 mod to 1.7 and keeping the save
+
+A mod that stops at 1.6 usually does not need a rewrite — it needs a `supportedVersions` entry and a version-folder map. Two tools do that without editing a single byte of the original:
+
+```
+compat_plan  { version: "1.7", source: "workshop", grade: "xml_only" }
+compat_pack  { version: "1.7", packages: "Author.SomeMod", confirm: true }
+```
+
+`compat_pack` copies the mod into `_Compat/1.7/MICVCHAN_UP_<id>/`, rewrites only the *copy*'s `About.xml` (`supportedVersions` becomes the target version alone, name gets a `[MICVCHAN 1.7]` prefix) and generates a `LoadFolders.xml` that points the target version at whichever content directory the mod actually has. `packageId` is deliberately preserved, which is what keeps old saves working: their `modIds` still match.
+
+Grading comes from `audit_mods`, so `dll_clean` means "the metadata check passed", not "guaranteed to run". `includeDllClean` is opt-in for exactly that reason.
+
+For the save itself:
+
+```
+save_upgrade { path: "latest", version: "1.6", gameVersion: "1.7.5021 rev1365" }
+```
+
+Dry run by default. With `confirm=true` it backs up to `.bak-before-upgrade`, rewrites `<gameVersion>`, rebinds legacy `packageId`s inside `<modIds>` — first by exact match, then by normalized same-mod detection (`Solaris.RatkinRaceMod` → `fxz.Solaris.RatkinRaceMod.odyssey`), then by an explicit `map` you supply — and re-reads the file to prove the old ids are gone. IDs with no local counterpart are listed as `unresolved` instead of being silently dropped.
+
+Zstd frames are written with a frame content size, matching what RimWorld itself produces, so the file reads back unchanged apart from the intended edits.
+
 ## Cross-tool attribution
 
 `diagnose` closes the loop between the other two servers. Feed it a `log_summary` signature or a raw trace and it will:
@@ -142,6 +168,8 @@ RimArcho is a separate mod-manager CLI with its own MCP server. Nothing here mod
 - Reflection strings are only scanned in source code; in mods without source, `Type.GetType("...")` is invisible
 - Harmony enum arguments such as `MethodType` are skipped by byte length, not verified
 - XML referencing a type from a mod you don't have is reported as `warn`, not `error`; those need a human judgment call
+- `compat_pack` stages copies in `_Compat/` and never installs them. Moving a copy into `Mods/` while the original stays enabled gives `duplicate_package_id` — the two have the same `packageId` on purpose
+- `save_upgrade` fixes `gameVersion` and `modIds`. It does not synthesize placeholder Defs for content a new version dropped; a save that references removed defs still needs that step
 
 ## Privacy
 

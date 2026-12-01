@@ -49,6 +49,29 @@ public static class LoadoutAnalyzer
         return set;
     }
 
+    /// <summary>把 packageId 压成纯小写字母数字，便于做"同源改名"的包含比较。</summary>
+    private static string CompactId(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return "";
+        var sb = new System.Text.StringBuilder(id.Length);
+        foreach (var c in id.ToLowerInvariant())
+            if (char.IsLetterOrDigit(c)) sb.Append(c);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// 判两个 packageId 是否很像"同一支模组换了个名字重新发布"：
+    /// 压缩后其中一个是另一个的连续子串（如 Solaris.RatkinRaceMod → fxz.Solaris.RatkinRaceMod.odyssey）。
+    /// 只作为降级提示用，不参与"已安装"判定。
+    /// </summary>
+    private static bool LooksLikeSameModRenamed(string oldId, string newId)
+    {
+        var a = CompactId(oldId);
+        var b = CompactId(newId);
+        if (a.Length < 10 || b.Length < 10 || a == b) return false;
+        return b.Contains(a, StringComparison.Ordinal) || a.Contains(b, StringComparison.Ordinal);
+    }
+
     public static List<Issue> CheckOrder(LoadoutCatalog cat)
     {
         var issues = new List<Issue>();
@@ -87,13 +110,52 @@ public static class LoadoutAnalyzer
                 if (CorePreceders.Contains(dep) || dep.StartsWith("ludeon.", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!byPkg.TryGetValue(dep, out var d))
                 {
+                    var ws = WorkshopIndex.Get(cat.Root).ByPackage(dep);
+                    if (ws != null)
+                    {
+                        // 依赖只在工坊里：如果 ModsConfig 没启用它，游戏运行时仍会从工坊目录加载，
+                        // 但一旦取消了工坊订阅就会真的缺 Def，所以降级成警告而不是硬错误。
+                        issues.Add(new Issue
+                        {
+                            Severity = "warning",
+                            Code = "dependency_in_workshop_only",
+                            PackageId = m.PackageId,
+                            Mod = m.Name,
+                            Message = $"依赖 {dep}（{ws.Name}）只在工坊目录里、没有复制进 Mods；工坊订阅有效时不影响加载",
+                            Position = m.OrderIndex + 1
+                        });
+                        continue;
+                    }
+
+                    // 同源改名：上游把 packageId 加了前缀/后缀重新发布（如 Solaris.RatkinRaceMod
+                    // → fxz.Solaris.RatkinRaceMod.odyssey），依赖方还写着老 id。
+                    var renamed = cat.Mods.FirstOrDefault(x => LooksLikeSameModRenamed(dep, x.PackageId))
+                                  ?? WorkshopIndex.Get(cat.Root).Mods
+                                      .Select(x => new { x.PackageId, x.Name })
+                                      .Where(x => LooksLikeSameModRenamed(dep, x.PackageId))
+                                      .Select(x => new ModMeta { PackageId = x.PackageId, Name = x.Name })
+                                      .FirstOrDefault();
+                    if (renamed != null)
+                    {
+                        issues.Add(new Issue
+                        {
+                            Severity = "warning",
+                            Code = "dependency_id_changed",
+                            PackageId = m.PackageId,
+                            Mod = m.Name,
+                            Message = $"依赖 {dep} 没找到，但本机有同源新 id「{renamed.PackageId}」（{renamed.Name}）；已按同源处理，注意对方的类型/Def 可能没完全对上",
+                            Position = m.OrderIndex + 1
+                        });
+                        continue;
+                    }
+
                     issues.Add(new Issue
                     {
                         Severity = "error",
                         Code = "dependency_missing",
                         PackageId = m.PackageId,
                         Mod = m.Name,
-                        Message = $"依赖 {dep} 在 Mods 目录里根本不存在",
+                        Message = $"依赖 {dep} 在 Mods 目录和工坊目录里都不存在",
                         Position = m.OrderIndex + 1
                     });
                 }

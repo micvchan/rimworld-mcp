@@ -77,6 +77,9 @@ dotnet build -c Release src/RimworldBuildMCP
 | `sort_plan` | 在临时目录试跑排序脚本，只 diff 结果，不动真实配置 |
 | `sort_apply` | 应用排序（会先备份；游戏在跑时拒绝写入） |
 | `save_baseline` | 更新「已验证可载入」的基线，必须显式确认存档能载入 |
+| `compat_plan` | 按目标版本给每个模组分级：已支持 / DLL 干净 / 纯 XML / 要实测 / 升不了 |
+| `compat_pack` | 在 `_Compat/<ver>/` 下生成升级副本，原模组一个字节都不动 |
+| `save_upgrade` | 旧存档迁移：改 `gameVersion`、重绑老 `packageId`、备份、回读校验 |
 
 ### rimworld-build
 
@@ -117,6 +120,29 @@ dotnet build -c Release src/RimworldBuildMCP
 
 `strictVersion=true`（默认）会跳过路径上属于别的版本的 DLL。双版本安装下这条很关键：不过滤时两个版本的 DLL 混在一起查，第一次实测出 11871 条 error，全是噪声；过滤后剩 561 个 DLL，结果才可用。
 
+## 把 1.6 模组搬到 1.7，并留住旧存档
+
+停在 1.6 的模组多数不需要重写，它需要的是一个 `supportedVersions` 和版本目录映射。两个工具做这件事，且不改原模组任何字节：
+
+```
+compat_plan  { version: "1.7", source: "workshop", grade: "xml_only" }
+compat_pack  { version: "1.7", packages: "Author.SomeMod", confirm: true }
+```
+
+`compat_pack` 把模组复制到 `_Compat/1.7/MICVCHAN_UP_<id>/`，只改**副本**的 `About.xml`（`supportedVersions` 收敛为目标版本，名字加 `[MICVCHAN 1.7]` 前缀），再生成 `LoadFolders.xml`，把目标版本指到模组实际拥有的内容目录。`packageId` 故意保持不变——旧存档的 `modIds` 才能继续对上。
+
+分级来自 `audit_mods`，所以 `dll_clean` 的含义是「元数据检查通过」，不是「保证能跑」。`includeDllClean` 因此默认关闭。
+
+存档这边：
+
+```
+save_upgrade { path: "latest", version: "1.6", gameVersion: "1.7.5021 rev1365" }
+```
+
+默认只出计划。传 `confirm=true` 才会备份成 `.bak-before-upgrade`、改写 `<gameVersion>`、在 `<modIds>` 里重绑老 `packageId`——先精确匹配，再按归一化后的同源判定（`Solaris.RatkinRaceMod` → `fxz.Solaris.RatkinRaceMod.odyssey`），最后用你给的 `map`——然后重新读一遍文件，证明旧 id 确实消失。本机找不到对应模组的 id 会列进 `unresolved`，不会被悄悄丢掉。
+
+写回的 zstd 帧带 frame content size，和 RimWorld 自己产出的格式一致，除预期内的改动外读回来原样不变。
+
 ## 跨工具归因
 
 `diagnose` 把另外两个 server 的结论接起来。喂给它一条 `log_summary` 的签名或一段原始报错，它会：
@@ -142,6 +168,8 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 - 反射字符串只扫源码；没有源码的模组里 `Type.GetType("...")` 查不到
 - Harmony 的 `MethodType` 等枚举参数按字节跳过，不参与校验
 - XML 里引用未安装模组的类型会给 `warn` 而不是 `error`，这类误报需要人工判断
+- `compat_pack` 只把副本放在 `_Compat/`，不会自动装进游戏。副本进 `Mods/` 时原模组必须停用，否则两边 `packageId` 相同会报 `duplicate_package_id`——这是刻意保留的
+- `save_upgrade` 只处理 `gameVersion` 和 `modIds`。新版本删掉的 Def 需要占位 Def 兜底，那一步还没做，存档若引用了已删的 def 仍要单独处理
 
 ## 隐私
 

@@ -43,6 +43,7 @@ public sealed class LoadoutCatalog
     public List<ModMeta> Mods { get; } = new();
     public List<string> ActiveIds { get; } = new();
     public string Version { get; private set; } = "";
+    public string Root { get; private set; } = "";
     public string ModsConfigPath { get; private set; } = "";
     public string ModsConfigVersion { get; private set; } = "";
     public long BuildMs { get; private set; }
@@ -67,7 +68,7 @@ public sealed class LoadoutCatalog
         }
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var catalog = new LoadoutCatalog { Version = version };
+        var catalog = new LoadoutCatalog { Version = version, Root = Path.GetFullPath(root) };
         catalog.ModsConfigPath = ModsConfigPathFor(root, version);
 
         var activeIds = ReadActiveIds(catalog.ModsConfigPath, out var cfgVersion);
@@ -193,7 +194,7 @@ public sealed class LoadoutCatalog
 
     private static readonly Regex AlphaNum = new("[^a-z0-9]+", RegexOptions.Compiled);
 
-    private static ModMeta ReadMeta(string dir, string version)
+    internal static ModMeta ReadMeta(string dir, string version)
     {
         var meta = new ModMeta { Dir = dir, Folder = Path.GetFileName(dir) };
         var about = new[] { Path.Combine(dir, "About", "About.xml"), Path.Combine(dir, "About.xml") }
