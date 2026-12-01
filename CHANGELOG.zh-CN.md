@@ -22,6 +22,17 @@
 
 ## [Unreleased]
 
+### 新增 — 628 个模组两轮验收的运行期错误台账
+
+`docs/runtime-errata.md` / `docs/runtime-errata-zh.md`（wiki `Runtime-Errata` / `Runtime-Errata-zh`）把一次完整的 1.7 验收写成数字而不是印象：启动、载入 1.6 写出的 72 MB 存档、3 倍速跑九个游戏小时、退出到桌面，两轮——干净退出，`Application Error` 事件 0 条，`InvalidProgramException` / `TypeLoadException` 均为 0。
+
+其中两条结论比这次测试本身更有用：
+
+- **Vulkan 降级会一级级往下锁，而且不是驱动的锅。** Waylith 在配置目录旁维护 `VulkanFallbackStage.txt` 与 `VulkanInit.pending`；初始化失败会把 stage 往上抬（0 → 2 → 3），并把自带的 `vulkan-1.dll`（1.4.363）换成系统的（1.3.261）。但**正常**退出也会把 `pending` 留成 `1`，下一次启动据此判定"上次死在 Vulkan 初始化里"，于是再抬一级，直到回不来。启动前把两个文件都写成 `0`（是写，不是删：删掉的会被 Steam 云在几秒内复原，改过内容的不会），两轮都稳在 stage 0 加自带 loader。
+- **244 条 ERROR，载入之后只剩 1 条。** 全部集中在载入的那两秒里，之后七分钟只产生一条。其中约九成是同一个动画目录被多个种族模组按素体各注册一次——代价是载入时间和内存，不是崩溃源。页面上写清了哪些签名值得归因、哪些不值得，以及最花调试时间的两种失败形态：硬编码 1.6 IL 偏移的 transpiler 用 `InvalidProgramException` 打掉整个方法，以及打在模组 DLL 方法上的 Harmony 补丁装得干干净净、日志一声不响，然后被内联掉。
+
+同时把"明确不修、原因如下"的条目也写了进去——错误数下降不算修复生效的证据，同一个场景行为正确才算。
+
 ### 新增 — 邻居更强时，工具可以退场
 
 GitHub 上 `rimworld mcp` 已经有 47 个仓库，其中好几个覆盖了这套工具覆盖的地面：RimArcho 排序并保存同一份 `ModsConfig.xml`；RimSage（104★）与 Subcore 回答 Def 和源码问题比任何 XML 扫描都准；RimDocPlus 做静态排序分析加逐模组调用栈归因；Rimmerge 维护带持久决策的冲突台账。重叠本身不是问题——同一个问题有两套答案才是。

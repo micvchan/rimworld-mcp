@@ -20,6 +20,17 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — runtime errata from two acceptance runs on 628 mods
+
+`docs/runtime-errata.md` / `docs/runtime-errata-zh.md` (wiki `Runtime-Errata` / `Runtime-Errata-zh`) record a full 1.7 acceptance pass as numbers instead of impressions: launch, load a 72 MB save written by 1.6, nine in-game hours at 3×, quit to desktop, twice — clean exits, zero `Application Error` events, zero `InvalidProgramException` / `TypeLoadException`.
+
+Two of the findings are worth more than the run itself:
+
+- **The Vulkan fallback ratchets, and it is not the driver.** Waylith keeps `VulkanFallbackStage.txt` and `VulkanInit.pending` beside the config; a failed initialisation raises the stage 0 → 2 → 3 and swaps the bundled `vulkan-1.dll` (1.4.363) for the system one (1.3.261). A **clean** exit still leaves `pending` at `1`, the next launch reads that as "died inside Vulkan initialisation", and the stage climbs again until it stops coming back. Writing `0` into both files before launch — writing, not deleting, because Steam Cloud restores deletions within seconds and leaves edits alone — held both runs at stage 0 with the bundled loader.
+- **244 ERROR lines, one after the load.** Every error landed inside the two seconds of loading; the following seven minutes produced one. About 90 of them are a single animation folder registered once per body type by several race mods — a load-time and memory cost, not a crash source. The page says which signatures deserve attribution and which do not, plus the two failure shapes that cost the most debugging time: a 1.6 transpiler with hard-coded IL offsets taking down an entire method with `InvalidProgramException`, and a Harmony patch on a mod-DLL method that installs cleanly, logs nothing, and is then inlined away.
+
+It also writes down the "not fixing, and here is why" entries, on the principle that a falling error count is not evidence a fix worked — the same scenario behaving correctly is.
+
 ### Added — a tool can step aside when a neighbour does it better
 
 Forty-seven repositories match `rimworld mcp` on GitHub, and several cover ground this toolkit also covers: RimArcho sorts and saves the same `ModsConfig.xml`; RimSage (104★) and Subcore answer Def and source questions better than any XML scanner can; RimDocPlus does static order analysis with per-mod stack attribution; Rimmerge keeps a conflict ledger with persistent decisions. Overlap is not the problem — two voices answering one question is.

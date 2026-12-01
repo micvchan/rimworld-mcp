@@ -23,6 +23,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[External tools](external-tools.md)** | RimArcho, the workshop, decompilers — who overwrites whose files, in what order |
 | **[Pairing with RimworldDataServer](rimworlddataserver.md)** | what the data side owns, what this side owns, and the handoff between them |
 | **[Automated test loop](testing.md)** | starting the game, reading the log delta, `pass` / `warn` / `fail_fast` — and which part is still manual |
+| **[Runtime errata](runtime-errata.md)** | 628 mods on 1.7 measured twice: the Vulkan fallback ratchet, 244 load-time errors that are not crashes, and the patch target that silently does nothing |
 | **[Mod safety](mod-safety.md)** | packageId collisions that hide a stolen mod, and a fingerprint ledger that notices when a DLL changes |
 | **[Security model](security.md)** | what these tools execute, what they never execute, and how to check a mod before you run it |
 | **[FAQ](faq.md)** | what it does not do, and why |
