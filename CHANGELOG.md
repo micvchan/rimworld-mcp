@@ -4,6 +4,10 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] — 2026-12-01
+
 ### Security — `rimworld-build` no longer executes mod code by default
 
 A mod project can ship a `build.ps1` in its root. `build_mod` used to run it unconditionally, which meant any downloaded mod carrying that file was arbitrary PowerShell one call away. That path is now gated.
