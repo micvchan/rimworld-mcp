@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `rimworld-log` | 几万行日志聚合成一条条可归因的错误，直接告诉你是哪个模组 | 5 |
 | `rimworld-loadout` | 模组清单、加载顺序体检、排序试跑、存档与清单是否匹配、1.6 模组移植到 1.7、存档编码判定与明文导出 | 11 |
-| `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因、扫描可疑文件与脚本 | 11 |
+| `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因、扫描可疑文件与脚本、启动并冒烟测试游戏、生成新模组骨架 | 16 |
 
 三个 server 互相独立，可以只装一个。它们共享同一套路径约定（见下），也共享 `_State` 下的缓存目录。
 
@@ -107,6 +107,11 @@ dotnet build -c Release src/RimworldBuildMCP
 | `diagnose` | 从报错文本或日志里抓类型名，报告谁定义了它、谁引用了它 |
 | `scan_mod` | 扫一个目录里不属于正常模组内容的东西：可执行文件、伪造扩展名、无扩展名的 PE、符号链接、带 DTD 的 XML |
 | `inspect_script` | 只体检一个脚本、不执行：sha256、行数，以及下载并执行 / 动态执行 / 编码命令一类写法 |
+| `game_status` | 现在有没有实例在跑（PID、内存、是否响应）、解析到哪个可执行文件、哪份日志、启用了多少模组 |
+| `game_launch` | 启动游戏并回报日志增量。**不能点击**，界面那一段见[自动测试回路](docs/testing-zh.md) |
+| `smoke_test` | 完整一次：已有实例就拒绝 → 启动 → 盯日志增量 → 给 `pass` / `warn` / `fail_fast` |
+| `game_stop` | 先正常关闭，实在不行再强杀（`force` 必须和 `confirm` 一起显式给） |
+| `scaffold_mod` | 生成一个**第一次就能被 `build_mod` 编过**的模组骨架：带 packageId 校验的 `About.xml`、`LoadFolders.xml`、各版本目录、Harmony 启动类、`.gitignore`、README |
 
 [![audit_mods 输出](docs/images/audit-mods.png)](docs/images/audit-mods.png)
 

@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### 新增 — 游戏回路：启动、盯日志、给判决，外加下一个模组的骨架
+
+模组开发里最贵的不是写代码，是**为了确认改动有没有炸而反复启动游戏**。这一版用五个工具盖住了这条回路，以及下一个模组的起点。
+
+- `game_status` —— 现在跑着什么（PID、内存、是否响应、窗口标题）、解析到哪个可执行文件、安装实际在写哪份日志、启用了多少模组。只读。
+- `game_launch` —— 启动可执行文件，按有界的秒数观察，只回报"变了什么"：进程有没有退出、日志涨了多少字节、冒出了哪些异常类型。已有实例在跑时直接拒绝，因为两个实例会抢 `ModsConfig.xml` 和同一份日志。
+- `smoke_test` —— 一次调用跑完整条：干净起点检查 → 启动 → 盯日志增量 → `pass` / `warn` / `fail_fast`，并把每个判决的含义写在返回里。`dryRun: true` 只打印计划，不启动任何东西。
+- `game_stop` —— 先正常关闭，只有 `force` 与 `confirm` 同时给才强杀；强杀会丢掉未保存的殖民地。
+- `scaffold_mod` —— 生成一个**第一次就能编过**的模组：带 packageId 校验的 `About.xml`、同时要 1.6 与 1.7 时按版本分流的 `LoadFolders.xml`、各版本的 `Defs` / `Patches` / `Languages` / `Assemblies`、Harmony 启动类、`.gitignore`，以及一份写明本机实际参考程序集路径的 README。目标目录非空时默认拒绝写入，除非给 `force`。
+- 边界现在写出来而不是靠猜：这些服务只拿到进程句柄和日志文件，拿不到屏幕。`docs/testing.md` / `docs/testing-zh.md`（wiki `Testing` / `Testing-zh`）写明哪些是自动的、每个判决能证明什么不能证明什么，以及四个**不报错**的 GUI 坑——窗口在别的桌面、复用旧坐标、不清空就往输入框里打字、去找窗口而不是走进程接口关闭。
+
+在本机实机核对过：`game_status` 报出了正在跑的 1.7 会话（PID、5.99 GB 常驻、830 KB 日志、632 个启用模组）；每条拒绝路径都返回自己的错误码（`confirm_required`、`already_running`）而不是堆栈；`scaffold_mod` → `build_mod` 把生成的骨架编到 0 错误 0 警告，并通过 `api_check`。这次测试还抓到模板在调用已过时的无参 `Harmony.PatchAll()`，现在显式传自己的程序集。**没有**端到端跑过的：真正的冷启动——当时已有会话在跑，为了测一个工具去关掉别人的殖民地不值得。启动那条路径就是 `Process.Start` 加上 `smoke_test` 已经跑过的同一个日志增量读取器。
 ### 新增 — 点名数据侧，把交接写清楚
 
 这套工具此前从未明说 [RimworldDataServer](https://github.com/afbqwer/RimworldDataMCP) 是另一半而不是竞争者。写之前先对着本机 `afbqwer/RimworldDataMCP` 的克隆核过（14 个工具、.NET 10、`defdb.db` 缓存）。

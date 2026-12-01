@@ -23,7 +23,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | --- | --- | --- |
 | `rimworld-log` | Collapses a 100k-line log into attributable error signatures and names the mod behind each one | 5 |
 | `rimworld-loadout` | Mod list, load-order health check, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding | 11 |
-| `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts | 11 |
+| `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts, starts and smoke-tests the game, scaffolds new mods | 16 |
 
 They are independent — install only what you need. They share the same path conventions (below) and the same `_State` cache directory.
 
@@ -107,6 +107,11 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `diagnose` | take error text or a log, extract type names, and report who defines and who references each one |
 | `scan_mod` | scan a directory for what does not belong in a mod: executables, fake double extensions, extensionless PE files, symlinks, XML with a DTD |
 | `inspect_script` | fingerprint a script without running it: sha256, line count, and download-and-execute / dynamic-execution / encoded-command patterns |
+| `game_status` | is an instance already running (PID, memory, responsiveness), which executable, which log, how many mods are enabled |
+| `game_launch` | start the game and report the log delta. Cannot click; see [the test loop](docs/testing.md) |
+| `smoke_test` | the whole trip: refuse if already running → launch → watch the log delta → `pass` / `warn` / `fail_fast` |
+| `game_stop` | close the process gracefully, or kill it when `force` is explicitly set together with `confirm` |
+| `scaffold_mod` | generate a mod skeleton that builds with `build_mod` on the first try: `About.xml` with a validated packageId, `LoadFolders.xml`, per-version folders, Harmony bootstrap, `.gitignore`, README |
 
 Batch audit over a real install — 561 DLLs for 1.7, 1781 skipped as other versions, 113 with errors:
 

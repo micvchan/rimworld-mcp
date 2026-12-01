@@ -4,6 +4,18 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+### Added — the game loop: launch, watch, verdict — and a skeleton for the next mod
+
+The expensive part of mod work is not writing code. It is launching the game, over and over, to find out whether the change broke something. Five tools now cover that loop and the start of the next one.
+
+- `game_status` — what is running (PID, memory, responsiveness, window title), which executable was resolved, which log the install actually writes, how many mods are enabled. Read-only.
+- `game_launch` — start the executable, wait a bounded number of seconds, and report only what changed: did the process exit, how many bytes did the log gain, which exception types appeared. Refuses when an instance is already running, because two instances fight over `ModsConfig.xml` and the same log file.
+- `smoke_test` — the whole trip in one call: clean-start check → launch → watch the log delta → `pass` / `warn` / `fail_fast`, with the meaning of each verdict spelled out in the response. `dryRun: true` prints the plan without starting anything.
+- `game_stop` — graceful close first, kill only when `force` and `confirm` are both given, since killing throws away an unsaved colony.
+- `scaffold_mod` — generate a mod that compiles on the first try: `About.xml` with a validated packageId, `LoadFolders.xml` with per-version folders when you ask for 1.6 and 1.7 together, `Defs` / `Patches` / `Languages` / `Assemblies` per version, a Harmony bootstrap, `.gitignore`, and a README that names the exact reference assemblies found on this machine. Refuses to write into a non-empty directory unless `force`.
+- The boundary is now written down instead of implied: these servers get a process handle and a log file, not a screen. `docs/testing.md` / `docs/testing-zh.md` (wiki `Testing` / `Testing-zh`) state what is automated, what each verdict does and does not prove, and the four GUI traps that fail silently — window on another desktop, reused coordinates, typing without clearing the field first, hunting for a window instead of closing through the process API.
+
+Verified against a live install: `game_status` reported the running 1.7 session (PID, 5.99 GB resident, an 830 KB log, 632 enabled mods); every refusal path returned its own error code (`confirm_required`, `already_running`) instead of a stack trace; `scaffold_mod` → `build_mod` compiled the generated skeleton with 0 errors and 0 warnings and passed `api_check`. That test also caught the template calling the obsoleted parameterless `Harmony.PatchAll()`, which now passes its own assembly explicitly. **Not** exercised end to end: an actual cold launch — a session was already running and closing someone's colony to test a tool is not a trade worth making. The launch path is `Process.Start` plus the same log-delta reader `smoke_test` already exercised.
 ### Added — release notes that say what changed, in both languages
 
 The v0.3.0 download page was an empty body with a zip on it. Anyone landing there had to open the changelog in another tab to find out whether the release was worth downloading.
