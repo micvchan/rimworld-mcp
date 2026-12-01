@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "rimworld-log": {
+      "command": "dotnet",
+      "args": ["<仓库路径>/src/RimworldLogMCP/bin/Release/net8.0/RimworldLogServer.dll"],
+      "env": {
+        "RIMWORLD_ROOT": "E:\\RimWorld"
+      }
+    },
+    "rimworld-loadout": {
+      "command": "dotnet",
+      "args": ["<仓库路径>/src/RimworldLoadoutMCP/bin/Release/net8.0/RimworldLoadoutServer.dll"],
+      "env": {
+        "RIMWORLD_ROOT": "E:\\RimWorld"
+      }
+    },
+    "rimworld-build": {
+      "command": "dotnet",
+      "args": ["<仓库路径>/src/RimworldBuildMCP/bin/Release/net8.0/RimworldBuildServer.dll"],
+      "env": {
+        "RIMWORLD_ROOT": "E:\\RimWorld",
+        "RIMWORLD_STEAM": "D:\\Steam"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# 构建产物
+bin/
+obj/
+*.user
+.vs/
+
+# 本地状态与缓存（由工具自动生成）
+_State/
+*.json.gz
+
+# 游戏与第三方二进制，绝不入库
+*.dll
+*.pdb
+Assembly-CSharp*
+UnityStubs*
+
+# 日志与存档
+*.log
+*.rws
+Player.log
+
+# 本机配置
+config/local.json
