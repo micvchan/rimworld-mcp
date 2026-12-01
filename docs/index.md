@@ -50,7 +50,7 @@ No network calls at runtime, nothing uploaded, no telemetry. Caches live under `
 ## Source and releases
 
 - Code, full README (English and 中文): [github.com/micvchan/rimworld-mcp](https://github.com/micvchan/rimworld-mcp)
-- Prebuilt binaries: [releases](https://github.com/micvchan/rimworld-mcp/releases)
+- Prebuilt binaries: none published yet — build from source as described in [CONTRIBUTING](https://github.com/micvchan/rimworld-mcp/blob/master/CONTRIBUTING.md#releasing). The [releases](https://github.com/micvchan/rimworld-mcp/releases) page fills up one version at a time, and only when a version is worth downloading.
 - Questions and half-working setups: [discussions](https://github.com/micvchan/rimworld-mcp/discussions)
 - Bugs: [issues](https://github.com/micvchan/rimworld-mcp/issues)
 

@@ -50,7 +50,7 @@ title: RimWorld MCP 工具集
 ## 源码与发布
 
 - 代码与完整 README（英文与中文）：[github.com/micvchan/rimworld-mcp](https://github.com/micvchan/rimworld-mcp)
-- 预编译包：[releases](https://github.com/micvchan/rimworld-mcp/releases)
+- 预编译包：暂未发布，按 [CONTRIBUTING](https://github.com/micvchan/rimworld-mcp/blob/master/CONTRIBUTING.md#releasing) 自行构建。[releases](https://github.com/micvchan/rimworld-mcp/releases) 一次只上一个版本，且有值得下载的东西才会上。
 - 提问与半成品配置：[discussions](https://github.com/micvchan/rimworld-mcp/discussions)
 - Bug：[issues](https://github.com/micvchan/rimworld-mcp/issues)
 

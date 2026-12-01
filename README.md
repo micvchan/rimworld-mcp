@@ -3,7 +3,7 @@
 **English** | [中文说明](README.zh-CN.md)
 
 [![build](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/micvchan/rimworld-mcp?color=blue)](https://github.com/micvchan/rimworld-mcp/releases)
+[![tag](https://img.shields.io/github/v/tag/micvchan/rimworld-mcp?color=blue&label=tag)](https://github.com/micvchan/rimworld-mcp/tags)
 [![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
 [![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
