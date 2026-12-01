@@ -101,7 +101,7 @@ public static class LogTools
      Description("列出某个 RimWorld 版本可用的日志文件（Player.log、RimDoctor 会话日志、Unity LocalLow 日志），带大小、修改时间与格式识别，按修改时间倒序。用于在分析前确认该读哪一份。")]
     public static string ListLogs(
         [Description("游戏版本，如 \"1.7\"、\"1.6\"，默认 1.7")] string version = "1.7",
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var items = Candidates(r, version).Select(c =>
@@ -145,7 +145,7 @@ public static class LogTools
         [Description("最多返回多少条签名，默认 20")] int top = 20,
         [Description("最低级别：warning（含警告）或 error（只看报错），默认 warning")] string minLevel = "warning",
         [Description("是否做模组归因，默认 true")] bool attribute = true,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var logPath = ResolveLog(r, version, path);
@@ -207,7 +207,7 @@ public static class LogTools
     public static string LogAttribute(
         [Description("要归因的文本，例如 \"Miho.MonoTail.HarmonyPatches:Prefix\" 或整段栈")] string text,
         [Description("游戏版本，默认 1.7")] string version = "1.7",
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var index = ModIndex.Build(r, version);
@@ -247,7 +247,7 @@ public static class LogTools
         [Description("改后日志绝对路径")] string after,
         [Description("游戏版本，用于模组归因，默认 1.7")] string version = "1.7",
         [Description("每类最多返回条数，默认 15")] int top = 15,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         if (!File.Exists(before)) return Json(new { error = "file_not_found", path = before });
         if (!File.Exists(after)) return Json(new { error = "file_not_found", path = after });
@@ -289,7 +289,7 @@ public static class LogTools
         [Description("日志绝对路径；不传则自动选最新")] string? path = null,
         [Description("是否重置读取位置，默认 false")] bool reset = false,
         [Description("最多返回多少行新增原文，默认 60")] int maxLines = 60,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var logPath = ResolveLog(r, version, path);
@@ -341,4 +341,5 @@ public static class LogTools
         });
     }
 }
+
 

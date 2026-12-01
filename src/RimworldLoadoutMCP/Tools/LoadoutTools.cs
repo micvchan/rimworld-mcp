@@ -47,7 +47,7 @@ internal static class LoadoutTools
         [Description("按名称或 packageId 的正则过滤，可选")] string? filter = null,
         [Description("只看已启用的模组，默认 false")] bool onlyActive = false,
         [Description("最多返回多少条，默认 60")] int limit = 60,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var cat = LoadoutCatalog.Build(Root(root), version);
         IEnumerable<ModMeta> q = cat.Mods;
@@ -76,7 +76,7 @@ internal static class LoadoutTools
     public static string CheckLoadOrder(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("最多返回多少条问题，默认 40")] int top = 40,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var cat = LoadoutCatalog.Build(Root(root), version);
         var issues = LoadoutAnalyzer.CheckOrder(cat);
@@ -114,7 +114,7 @@ internal static class LoadoutTools
     public static string CheckSave(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("存档绝对路径，.rws；不传则取 Saves 目录最新一份")] string? path = null,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var savesDir = Path.Combine(r, version + "-SaveData", "Saves");
@@ -177,7 +177,7 @@ internal static class LoadoutTools
     public static string SortPlan(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("用旧的 tier 大重排模式，默认 false（基线最小位移）")] bool tiered = false,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
         var cat = LoadoutCatalog.Build(r, version, force: true);
@@ -239,7 +239,7 @@ internal static class LoadoutTools
         [Description("必须显式传 true 才执行写操作")] bool confirm = false,
         [Description("用旧的 tier 大重排模式，默认 false")] bool tiered = false,
         [Description("游戏在运行时也强制写入，默认 false（不建议）")] bool force = false,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         if (!confirm)
             return Json(new
@@ -279,7 +279,7 @@ internal static class LoadoutTools
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("必须显式传 true")] bool confirm = false,
         [Description("必须确认这份顺序下的存档已经成功载入过")] bool saveVerified = false,
-        [Description("项目根目录，默认 E:\\RimWorld")] string? root = null)
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         if (!confirm || !saveVerified)
             return Json(new
@@ -311,6 +311,7 @@ internal static class LoadoutTools
         return string.Join("\n", arr.Skip(Math.Max(0, arr.Length - lines)));
     }
 }
+
 
 
 
