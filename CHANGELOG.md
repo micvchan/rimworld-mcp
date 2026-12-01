@@ -2,6 +2,8 @@
 
 All notable changes to this project. Dates are ISO. Versions follow [SemVer](https://semver.org/): the tool *names* and *argument names* are the public API, and breaking either one bumps the major.
 
+**A published release page is immutable; this file is not.** Once a version is out, its body and its asset stay as they were — re-uploading an asset is exactly how v0.3.0 ended up shipping a build that never came from its tag. So a mistake found after publication is fixed *here*: appended to that version's entry, marked `Archive note`. Versions older than the two most recent are folded into the collapsible block near the end, which keeps the current ones readable without deleting history.
+
 ## [Unreleased]
 
 ### Added — RimArcho coexistence, now enforced on the write path
@@ -114,7 +116,12 @@ Every page under `docs/` now exists in English and Chinese, with a `**English** 
 - `publish-wiki.ps1` maps all 18 files, so the wiki gets `Home-zh`, `Compatible-Mods-zh` etc. next to the English pages.
 - `troubleshooting.md` gained two entries that cost real time here: the 40,000-files / 3.3 GB junction miscount, and how to allowlist a preloader without suppressing the executable category.
 
+<details>
+<summary><strong>Earlier releases — 0.3.0 and older</strong> (click to expand)</summary>
+
 ## [0.3.0] — 2026-12-01
+
+> **Archive note (recorded 2026-12-01).** The asset on the v0.3.0 page was rebuilt at 08:33 on publish day by a verification run that checked out the default branch (`a918f88`), not the tag (`17e79bf`), so the zip never matched this entry's code; digest `sha256:f2409f9d…`. The workflow now pins `checkout` to the tag and refuses to touch a published asset — see 0.4.0 above. A footnote was appended to the release body at the time; from 0.4.0 onward a correction like this is recorded here instead of editing a published page.
 
 ### Added — save-file portability
 
@@ -197,7 +204,11 @@ First public release. Three MCP servers, 20 tools.
 - CI builds all three projects on push and PR
 - Everything runs locally: no network calls, caches under `<RIMWORLD_ROOT>\_State\`, deletable at any time
 
+</details>
+
 [Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.4.0
+[0.3.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.3.0
+[0.2.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
 

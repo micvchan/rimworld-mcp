@@ -4,6 +4,8 @@
 
 发布日期用 ISO 格式。版本遵循 [SemVer](https://semver.org/)：工具名与参数名就是公开 API，破坏其中任何一个都算大版本。
 
+**已发布的 release 页面是不可变的，这个文件不是。** 版本发出去之后，正文和附件都保持原样——重传附件正是 v0.3.0 最后带着一个不从 tag 构建的包发布出去的原因。所以发布之后才发现的错，改在**这里**：追加到那个版本的条目里，标 `Archive note`。比最近两个版本更旧的条目会折进文末的折叠块，这样当前的版本读起来清爽，历史又不用删。
+
 ## [Unreleased]
 
 ### 新增 — 与 RimArcho 共存，这次在写路径上真的拦住了
@@ -106,7 +108,12 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 - `publish-wiki.ps1` 映射全部 18 个文件，于是 wiki 上英文页旁边有了 `Home-zh`、`Compatible-Mods-zh`。
 - `troubleshooting.md` 补了两条实实在在踩过的坑：40,000 文件 / 3.3 GB 的 junction 重复计数，以及怎么在不屏蔽整个可执行文件类别的前提下放行一个预加载器。
 
+<details>
+<summary><strong>更早的版本 —— 0.3.0 及以前</strong>（点击展开）</summary>
+
 ## [0.3.0] — 2026-12-01
+
+> **归档说明（2026-12-01 记）。** v0.3.0 页面上的附件是发布当天 08:33 由一次验证性运行重传的，那一次签出的是默认分支（`a918f88`）而不是 tag（`17e79bf`），所以那个 zip 从来不是这条记录里的代码；校验值 `sha256:f2409f9d…`。工作流现在把 `checkout` 钉在 tag 上、并拒绝碰已发布的附件——见上面 0.4.0。当时是在 release 正文里补了一条脚注；从 0.4.0 起，这类更正记在这里，不再去改已发布的页面。
 
 ### 新增 — 存档可移植性
 
@@ -188,4 +195,12 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 - 双语 README（`README.md` 英文，`README.zh-CN.md` 中文），配真实输出的截图
 - push 与 PR 都跑三个工程的 CI
 - 全部本地运行：不联网，缓存在 `<RIMWORLD_ROOT>\_State\`，随时可删
+
+</details>
+
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.4.0
+[0.3.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.3.0
+[0.2.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.2.0
+[0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
 
