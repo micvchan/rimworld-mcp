@@ -21,6 +21,8 @@ public static class Program
         6. save_baseline：更新已知可玩基线，并同时刷新内容指纹台账。必须同时传 confirm=true 与 saveVerified=true（项目规矩：存档确认能载入才更新基线），否则直接拒绝。
         7. check_shadow：查 packageId 顶替。列所有共用同一 packageId 的副本——包含没启用的那份，因为游戏按 packageId 找模组、按目录顺序取第一个，未启用的副本也可能顶掉你要的那份。旁证：工坊 publishedFileId 与目录号是否一致（转载改包的痕迹）、工坊副本与本地副本是否并存、packageId 形状是否异常。
         8. check_fingerprint：拿当前 DLL 和验证过的状态比。报 changed（同目录内容变了）/ shadow（同 id 冒出第二份）/ repackaged（目录被整包换名）/ gone。常态只做文件枚举，便宜的签名变了才算哈希。
+        9. interop_status：看与其他 RimWorld MCP 的能力分工（十项能力各归谁、哪些工具已让位）。
+        10. set_interop：登记/撤销「哪个工具让位给哪个 MCP」，写 _State\\mcp-interop.json，必须 confirm=true。
 
         典型流程：
         - 新增模组后：list_mods 确认被识别、packageId 没重复 → check_load_order 看有没有硬错误 → sort_plan 看会搬什么 → sort_apply(confirm=true) → 启动游戏 → check_save 确认存档可载入 → save_baseline(confirm=true, saveVerified=true)。
@@ -36,6 +38,7 @@ public static class Program
         - 已知例外：<root>\_State\loadorder-exceptions.json（[{"packageId":"…","code":"…","reason":"…"}]）。故意前置/故意后置、或者改动成本大于违规本身的，登记在这里带理由降成 info，在 waived 里返回，不占 errors/warnings 计数。优先级在前两条规则之后：先用规则解释掉矛盾，剩下的才用例外压。
         - 读操作没有副作用；写操作（sort_apply / save_baseline）一律要确认参数。
         - 这些工具能报告撞车与内容变化，但拦不住模组运行，也证明不了模组干净——它们不做程序集加载，只读 About.xml 与文件哈希。
+        - 互操作：<root>\_State 里登记的 shadow 会让对应工具**从 tools/list 消失**（不是调用报错）。机器上一旦装了在某个能力上更齐全的邻居（RimArcho 的排序、RimSage/Subcore 的 Def 查询、RimDocPlus 的静态分析……），就把重复的那几个登记让位，别让 agent 在两套口径里挑。回答「这个活该用谁」先看 interop_status。
 
         RimArcho 共存（机器上装了 archo 时）：
         - 两边共用 <root>\<version>-SaveData\Config\ModsConfig.xml。archo 编辑自己的 workspace 副本，只在 archo save / 从它启动器关游戏时落盘，并在同目录留 ModsConfig.xml.rimarcho.bak。
@@ -65,7 +68,9 @@ public static class Program
                 options.ServerInstructions = ServerInstructions;
             })
             .WithStdioServerTransport()
-            .WithToolsFromAssembly();
+            // 不用 WithToolsFromAssembly：先把 _State\mcp-interop.json 里让位给别人的工具摘掉，
+            // 被屏蔽的工具不会出现在 tools/list 里，agent 不会看到两套口径。
+            .WithTools(McpInterop.VisibleTools(typeof(LoadoutTools).Assembly));
 
         try { Console.Error.WriteLine($"[rimworld-loadout] 工作根目录: {RimWorldPaths.Root}"); }
         catch (Exception ex) { Console.Error.WriteLine($"[rimworld-loadout] 路径未就绪: {ex.Message}"); }
@@ -73,5 +78,7 @@ public static class Program
         await builder.Build().RunAsync();
     }
 }
+
+
 
 

@@ -919,9 +919,74 @@ internal static class LoadoutTools
             return Json(new { error = "decompress_failed", path, message = ex.Message });
         }
     }
+    // ── 互操作：谁该管哪件事 ─────────────────────────────────────────────
+    // 机器上装了更齐全的同类 MCP 时，不是「两个都能用」就不管，而是把重复的工具从 tools/list 里摘掉，
+    // 免得 agent 在同一件事上看到两套口径、也免得两个写入口来回覆盖同一份 ModsConfig。
+
+    [McpServerTool(Name = "interop_status", ReadOnly = true, Idempotent = true),
+     Description("看本服务与其它 RimWorld MCP 的能力分工：按「加载顺序排序 / 排序审计 / 存档兼容 / packageId 顶替 / 日志归因 / Def 检索 / Patch 求值 / C# API / 模组构建 / 运行期控制」十项列出各自负责的工具，以及哪些工具已按 _State\\mcp-interop.json 让位给别人（被让位的工具不会出现在 tools/list 里）。回答「这个活该用哪个 MCP」时先看这个。")]
+    public static string InteropStatus()
+    {
+        var shadows = McpInterop.Shadows();
+        return Json(new
+        {
+            configPath = McpInterop.ConfigPath,
+            shadowCount = shadows.Count,
+            shadows,
+            capabilities = McpInterop.CapabilityMatrix(),
+            note = shadows.Count == 0
+                ? "当前没有让位的工具：本服务全部工具可见。装好邻居 MCP 后，用 set_interop 指定让位关系。"
+                : "被让位的工具已从 tools/list 移除；想拿回来调 set_interop(unshadow=...)。"
+        });
+    }
+
+    [McpServerTool(Name = "set_interop"),
+     Description("登记「哪个工具让位给哪个 MCP」。shadow 传工具名（逗号分隔，如 sort_plan,sort_apply），by 写提供方（如 ToumanLin/RimArcho），reason 写为什么它更合适；unshadow 传工具名表示恢复。写入 _State\\mcp-interop.json，下次 tools/list 生效（同进程内也立即生效）。必须传 confirm=true。")]
+    public static string SetInterop(
+        [Description("确认写入。不传直接拒绝。")] bool confirm = false,
+        [Description("要让位的工具名，逗号分隔，如 sort_plan,sort_apply")] string? shadow = null,
+        [Description("提供方标识，如 ToumanLin/RimArcho")] string? by = null,
+        [Description("为什么由它接管；会存进配置文件，给人看的")] string? reason = null,
+        [Description("要恢复的工具名，逗号分隔")] string? unshadow = null)
+    {
+        if (!confirm)
+            return Json(new { error = "confirm_required", message = "写 interop 配置会影响工具可见性。确认要改请传 confirm=true。" });
+
+        var list = McpInterop.Shadows().ToList();
+        var added = new List<string>();
+        var removed = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(shadow))
+        {
+            if (string.IsNullOrWhiteSpace(by))
+                return Json(new { error = "by_required", message = "让位必须写 by（谁接管），否则以后看不出为什么这个工具不见了。" });
+            foreach (var raw in shadow!.Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tool = raw.Trim();
+                list.RemoveAll(s => string.Equals(s.Tool, tool, StringComparison.OrdinalIgnoreCase));
+                list.Add(new McpInterop.ShadowEntry { Tool = tool, By = by.Trim(), Reason = reason?.Trim() ?? "" });
+                added.Add(tool);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(unshadow))
+            foreach (var raw in unshadow!.Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tool = raw.Trim();
+                var n = list.RemoveAll(s => string.Equals(s.Tool, tool, StringComparison.OrdinalIgnoreCase));
+                if (n > 0) removed.Add(tool);
+            }
+
+        McpInterop.Write(list);
+        return Json(new
+        {
+            ok = true,
+            path = McpInterop.ConfigPath,
+            added,
+            removed,
+            shadowCount = McpInterop.Shadows().Count,
+            note = "改动对下一次 tools/list 生效；本进程内已立即生效（每个工具列表请求都会重新读配置）。"
+        });
+    }
 }
-
-
-
-
 

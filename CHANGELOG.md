@@ -20,6 +20,23 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — a tool can step aside when a neighbour does it better
+
+Forty-seven repositories match `rimworld mcp` on GitHub, and several cover ground this toolkit also covers: RimArcho sorts and saves the same `ModsConfig.xml`; RimSage (104★) and Subcore answer Def and source questions better than any XML scanner can; RimDocPlus does static order analysis with per-mod stack attribution; Rimmerge keeps a conflict ledger with persistent decisions. Overlap is not the problem — two voices answering one question is.
+
+`<root>/_State/mcp-interop.json` now decides that, and all three servers honour it:
+
+```json
+{ "shadows": [ { "tool": "sort_plan", "by": "ToumanLin/RimArcho", "reason": "same ModsConfig, two writers" } ] }
+```
+
+A shadowed tool is dropped from `tools/list` rather than made to fail: `McpServerTool.Create` replaces `WithToolsFromAssembly`, so the tool never enters the registry. Verified on this install — the loadout server goes 13 → 11 tools with `sort_plan` / `sort_apply` registered, the log server 5 → 4 with `log_attribute`, the build server 16 → 15 with `api_check`, each also printing the handover reason to stderr. Editing the file applies at the next list request; the config is re-read on mtime change, no restart.
+
+Two tools drive it: `interop_status` (ten capabilities, who owns each, what is shadowed) and `set_interop(confirm=true, shadow=…, by=…, reason=… / unshadow=…)`. Default is empty — a tool that silently disappears is harder to debug than one that overlaps, so nothing hides until someone says so.
+
+The README gained a "Neighbours, and who owns what" section, and the four capabilities with no counterpart in that list are stated plainly: save compatibility, `packageId` shadowing including disabled copies, content fingerprints, and determining which `ModsConfig.xml` the last launch read.
+
+
 ### Fixed — `check_load_order` learns which `ModsConfig.xml` the last launch actually read
 
 A machine can hold more than one `ModsConfig.xml`, and the obvious guess — "the game reads `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`" — is wrong as soon as the game is launched with `-savedatafolder`. `Logs\Player.log` says `Save data folder overridden to E:\RimWorld\1.7-SaveData`, and the frames immediately under it are `GenFilePaths.get_SaveDataFolderPath() → FolderUnderSaveData() → get_ConfigFolderPath()`: the config folder *is* `<savedatafolder>\Config`. That is also why the 1.6 install owns a separate `1.6-SaveData\Config\ModsConfig.xml` (628 entries, `ver=1.6.4871`), written by the 1.6 game itself.
@@ -255,4 +272,6 @@ First public release. Three MCP servers, 20 tools.
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/micvchan/rimworld-mcp/tree/v0.1.0
+
+
 

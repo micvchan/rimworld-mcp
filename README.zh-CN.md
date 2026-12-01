@@ -197,6 +197,32 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 
 完整分工、共存注意点（`_Compat`、`sort_apply`、缓存键）和四条目客户端配置：**[与 RimworldDataServer 搭配使用](docs/rimworlddataserver-zh.md)**。
 
+## 邻居们，以及谁该管哪件事
+
+GitHub 上 `rimworld mcp` 已经有 47 个仓库，而且不是同一个想法的变体。把邻居点名比强调自己「独一份」有用：
+
+- **源码与 Def 检索** —— [RimSage](https://github.com/realloon/RimSage)（104★，产品化最好：有在线端点也支持自托管）搜游戏源码、文件与合并后的 Def；[Subcore](https://github.com/dyan-premeq/Subcore) 把模组环境整条重建（解析 `LoadFolders.xml`、按加载顺序求值 `PatchOperation`、索引反编译程序集），所以它的 Def 查询跟真实的模组化安装对得上；[mushroomTW/rimworld-mod-mcp](https://github.com/mushroomTW/rimworld-mod-mcp) 另外能反编译已装模组、在隔离环境里构建和测试。
+- **运行期控制** —— [RimBridgeServer](https://github.com/pardeike/RimBridgeServer)（48★，Harmony 作者）把 MCP 跑在游戏进程里面；`rimcp`、`RimAgent` 通过 bridge 暴露 80+ 个工具。
+- **启动器与管理器** —— [RimArcho](https://github.com/ToumanLin/RimArcho) 负责排序、保存、启动，自带 MCP；`rimworld-mod-manager-windows`（1170★）是那个 GUI。
+- **诊断** —— [RimDocPlus](https://github.com/w1ck3ds0d4/RimDocPlus) 是功能上最接近的一个：静态排序分析、按模组归因调用栈、附修复配方，Tauri 桌面应用，没有 MCP 接口。[Rimmerge](https://github.com/Rimmerge-Project/rimmerge) 维护一份冲突台账，决策跨扫描复用，能生成 merge patch，还能 `verify`——不启动游戏就预判 patch 会不会失败。
+
+对完这张表，这里真正没有对手的只剩四件：**存档**还能不能载入、`packageId` 顶替（含未启用副本）、磁盘上内容指纹、以及靠解析自己的启动日志判定「上一次启动读的是哪份 `ModsConfig.xml`」。其余都有重叠，而重叠本身不是问题——只要同一件事只有一个声音。
+
+### 让重复的功能退场
+
+`rimworld-loadout` 启动时读 `<root>/_State/mcp-interop.json`：
+
+```json
+{ "shadows": [ { "tool": "sort_plan", "by": "ToumanLin/RimArcho", "reason": "同一份 ModsConfig，两个写入口" } ] }
+```
+
+被登记的工具是**从 `tools/list` 里摘掉**，不是调用时报错——agent 不会在同一件事上看到两套答案，也根本没有路径去调那个被藏起来的工具。改文件在下一次列表请求就生效，不用重启。
+
+- `interop_status` 打出十项能力、各自归谁、当前屏蔽了什么
+- `set_interop(confirm=true, shadow="sort_plan,sort_apply", by="ToumanLin/RimArcho", reason="…")` 登记让位；`unshadow="sort_plan"` 收回来
+
+同一个文件对 `rimworld-log` 与 `rimworld-build` 同样有效（它们各带一份同样的 4 KB 模块）。默认是空的：没人拍板之前不藏任何工具——一个悄悄消失的工具比一个功能重叠的工具更难查。
+
 ## 已知边界
 
 - 参数类型按全名字符串比较，泛型形参用 `!0` / `!!0` 占位，写法完全一致才判等

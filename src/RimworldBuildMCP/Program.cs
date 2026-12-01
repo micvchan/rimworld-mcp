@@ -16,7 +16,7 @@ builder.Services
         o.ServerInfo = new() { Name = "rimworld-build", Version = "1.0.0" };
     })
     .WithStdioServerTransport()
-    .WithToolsFromAssembly(typeof(BuildTools).Assembly);
+    .WithTools(McpInterop.VisibleTools(typeof(BuildTools).Assembly));
 
 
 // 启动时把解析结果打到 stderr，配置错了在 MCP 客户端日志里一眼能看到
@@ -30,3 +30,4 @@ catch (Exception ex)
 }
 
 await builder.Build().RunAsync();
+

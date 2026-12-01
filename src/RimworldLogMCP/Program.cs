@@ -53,7 +53,7 @@ public static class Program
                 options.ServerInstructions = ServerInstructions;
             })
             .WithStdioServerTransport()
-            .WithToolsFromAssembly();
+            .WithTools(McpInterop.VisibleTools(typeof(LogTools).Assembly));
 
         try { Console.Error.WriteLine($"[rimworld-log] 工作根目录: {RimWorldPaths.Root}"); }
         catch (Exception ex) { Console.Error.WriteLine($"[rimworld-log] 路径未就绪: {ex.Message}"); }
@@ -61,5 +61,6 @@ public static class Program
         await builder.Build().RunAsync();
     }
 }
+
 
 

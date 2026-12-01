@@ -22,6 +22,23 @@
 
 ## [Unreleased]
 
+### 新增 — 邻居更强时，工具可以退场
+
+GitHub 上 `rimworld mcp` 已经有 47 个仓库，其中好几个覆盖了这套工具覆盖的地面：RimArcho 排序并保存同一份 `ModsConfig.xml`；RimSage（104★）与 Subcore 回答 Def 和源码问题比任何 XML 扫描都准；RimDocPlus 做静态排序分析加逐模组调用栈归因；Rimmerge 维护带持久决策的冲突台账。重叠本身不是问题——同一个问题有两套答案才是。
+
+现在由 `<root>/_State/mcp-interop.json` 决定，三个 server 都认：
+
+```json
+{ "shadows": [ { "tool": "sort_plan", "by": "ToumanLin/RimArcho", "reason": "同一份 ModsConfig，两个写入口" } ] }
+```
+
+被登记的工具是**从 `tools/list` 里被移除**，而不是调用时报错：`McpServerTool.Create` 取代了 `WithToolsFromAssembly`，工具根本没进注册表。本机实测——loadout server 13 → 11（登记 `sort_plan` / `sort_apply`）、log server 5 → 4（`log_attribute`）、build server 16 → 15（`api_check`），并在 stderr 打出让位理由。改文件在下一次列表请求生效，按 mtime 重读，不用重启。
+
+两个工具驱动它：`interop_status`（十项能力、各归谁、当前屏蔽了什么）、`set_interop(confirm=true, shadow=…, by=…, reason=… / unshadow=…)`。默认是空的——悄悄消失的工具比功能重叠的工具更难查，没人拍板之前不藏任何东西。
+
+README 加了「邻居们，以及谁该管哪件事」一节，并把这个清单里没有对手的四项写清楚：存档兼容、`packageId` 顶替（含未启用副本）、内容指纹、以及判定上一次启动读的是哪份 `ModsConfig.xml`。
+
+
 ### 修正 — `check_load_order` 现在按日志判断「上一次启动到底读了哪份 `ModsConfig.xml`」
 
 一台机器上可以有多份 `ModsConfig.xml`，而那个看起来最自然的猜测——「游戏读的是 `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`」——一旦带 `-savedatafolder` 启动就站不住。`Logs\Player.log` 里写着 `Save data folder overridden to E:\RimWorld\1.7-SaveData`，紧跟着的调用栈是 `GenFilePaths.get_SaveDataFolderPath() → FolderUnderSaveData() → get_ConfigFolderPath()`：配置目录**就是** `<存档目录>\Config`。1.6 那边有自己的 `1.6-SaveData\Config\ModsConfig.xml`（628 条，`ver=1.6.4871`）也是同一个道理，那是 1.6 自己写出来的。
@@ -247,4 +264,6 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/micvchan/rimworld-mcp/tree/v0.1.0
+
+
 

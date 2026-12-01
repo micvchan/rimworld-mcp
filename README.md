@@ -199,6 +199,32 @@ Different runtimes, no conflict: .NET 10 to build it, .NET 8 here.
 
 Full split, the coexistence caveats (`_Compat`, `sort_apply`, cache keys) and a four-entry client config: **[Pairing with RimworldDataServer](docs/rimworlddataserver.md)**.
 
+## Neighbours, and who owns what
+
+GitHub now carries 47 repositories for `rimworld mcp`, and they are not variations on one idea. Naming the neighbours is more useful than claiming a niche:
+
+- **Source and Def lookup** — [RimSage](https://github.com/realloon/RimSage) (104★, productised: hosted endpoint plus self-host) searches game source, files and merged Defs; [Subcore](https://github.com/dyan-premeq/Subcore) rebuilds the modded pipeline (resolves `LoadFolders.xml`, evaluates `PatchOperation` in load order, indexes decompiled assemblies) so its Def lookups match a real modded install; [mushroomTW/rimworld-mod-mcp](https://github.com/mushroomTW/rimworld-mod-mcp) adds decompilation of installed mods and isolated build/test.
+- **Runtime control** — [RimBridgeServer](https://github.com/pardeike/RimBridgeServer) (48★, by the Harmony author) runs MCP inside the game process; `rimcp` and `RimAgent` expose 80+ tools over a bridge.
+- **Launcher and manager** — [RimArcho](https://github.com/ToumanLin/RimArcho) sorts, saves, launches and ships its own MCP; `rimworld-mod-manager-windows` (1170★) is the GUI one.
+- **Diagnosis** — [RimDocPlus](https://github.com/w1ck3ds0d4/RimDocPlus) is the closest in scope: static load-order analysis, per-mod stack attribution and repair recipes, as a Tauri desktop app with no MCP surface. [Rimmerge](https://github.com/Rimmerge-Project/rimmerge) keeps a conflict ledger whose decisions persist across rescans, generates merge patches, and can `verify` — predict a patch failure without launching.
+
+Against that, four things here have no counterpart in the list above: whether a **save** still loads, `packageId` shadowing including disabled copies, content fingerprints of what is actually on disk, and deciding which `ModsConfig.xml` the last launch read by parsing its own log. Everything else overlaps, and overlapping is fine as long as only one side speaks.
+
+### Making the duplicates step aside
+
+`rimworld-loadout` reads `<root>/_State/mcp-interop.json` at startup:
+
+```json
+{ "shadows": [ { "tool": "sort_plan", "by": "ToumanLin/RimArcho", "reason": "same ModsConfig, two writers" } ] }
+```
+
+A shadowed tool is **removed from `tools/list`**, not made to fail — the agent never sees two answers to one question, and no tool call can reach the hidden one. Editing the file takes effect on the next list request; no restart.
+
+- `interop_status` prints the ten capabilities, which side owns each, and what is currently shadowed
+- `set_interop(confirm=true, shadow="sort_plan,sort_apply", by="ToumanLin/RimArcho", reason="…")` registers a handover; `unshadow="sort_plan"` takes it back
+
+The same file is honoured by `rimworld-log` and `rimworld-build` (they carry the same 4 KB module). The default is empty: nothing is hidden until you say so, because a tool that silently disappears is worse than one that overlaps.
+
 ## Known limits
 
 - Parameter types are compared as full-name strings; generic parameters use `!0` / `!!0` placeholders and only match an identical spelling
