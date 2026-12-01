@@ -32,6 +32,8 @@ public static class Program
         - 内置 1.6 / 1.7 双版本，各自独立存档目录，互不影响。
         - 排序脚本默认「基线最小位移」：About.xml 里的依赖/loadAfter 只当警告，不搬动——所以 check_load_order 报错而 sort_plan 的 moveCount=0 是正常的，不是 bug。要给这些声明排队就传 strict=true，但那会重推整个顺序（实测 626 项里 608 项换位，还断开 3 个依赖环），动手前先看 moves。tiered=true 是更旧的行为，更少用。
         - 版本化声明（modDependenciesByVersion / loadAfterByVersion / loadBeforeByVersion）只认 v<目标版本> 那一段，缺段就当没有；不会拿别的版本的声明套到当前版本上。
+        - 自相矛盾的 About.xml：同一份文件既「依赖 X」又「loadBefore X」。如果 X 也声明 loadAfter 本模组，两边其实一致（本模组在前），那句依赖只当「必须启用」，记 info dependency_order_ignored；如果对方没表态，按依赖排（X 先），并记 info declaration_conflict。两种情况都不算 error/warning。
+        - 已知例外：<root>\_State\loadorder-exceptions.json（[{"packageId":"…","code":"…","reason":"…"}]）。故意前置/故意后置、或者改动成本大于违规本身的，登记在这里带理由降成 info，在 waived 里返回，不占 errors/warnings 计数。优先级在前两条规则之后：先用规则解释掉矛盾，剩下的才用例外压。
         - 读操作没有副作用；写操作（sort_apply / save_baseline）一律要确认参数。
         - 这些工具能报告撞车与内容变化，但拦不住模组运行，也证明不了模组干净——它们不做程序集加载，只读 About.xml 与文件哈希。
 

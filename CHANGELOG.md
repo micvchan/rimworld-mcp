@@ -20,6 +20,18 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — a declaration that contradicts itself is no longer reported as a broken install
+
+The three remaining hard errors were not three ordering mistakes. Two were real and got fixed by moving two mods. The third was a mod whose own `About.xml` says two opposite things, and the checker had been picking one of them arbitrarily and calling the other an error.
+
+- `dependency_order_ignored` (info): A depends on B **and** declares `loadBefore B`, while B declares `loadAfter A`. Both files agree that A comes first, so the dependency now counts as "must be enabled" and stays out of ordering instead of being permanently unsatisfiable. `Layered Wall Destruction` ↔ its `Additional Patches` is that shape and had been reported as an error on every run.
+- `declaration_conflict` (info): the same contradiction with no second opinion from B. The dependency wins — a patch's DLL and its `PatchOperation`s need the target loaded — so the `loadBefore` line is reported as void rather than as a violation. `Miho - Monotail Patch` is that case.
+- Known exceptions: `<root>\_State\loadorder-exceptions.json`, an array of `{packageId, code, reason}`. A matching issue drops to `info`, keeps its reason, and is returned under `waived` instead of being counted. "We decided to live with this" becomes a recorded decision with a reason, not a check that quietly stops reporting.
+
+Verified on the 627-mod install: 3 errors and 6 `load_after_violation` warnings became **0 errors, 1 warning, 1 waived, 2 info**. The two moves were `[MICVCHAN] 堕天使任务奖励修复` 344 → 432 (behind `BetterMiliraFallenAngel`, which it depends on) and `Miho - Monotail Patch` 441 → 442 (behind the base mod). The waived one is `Nivarian Race`, which asks to load after `[FSF] Complex Jobs`: Complex Jobs itself declares `loadAfter` on ~110 mods, and eleven Nivarian add-ons sit after the race mod, so either move trades one warning for several errors. The warning that remains is the Ratkin `packageId` rename — a real caveat about Defs not matching, not a sorting problem.
+
+The four `load_after` warnings from the `[MICVCHAN]` debug fixes were the declaration being wrong, not the order. Those mods are front-loaded on purpose: a rescue patch has to be installed before the target's static constructor runs, which means before the target loads. `loadAfter` became `loadBefore` for exactly those mods, with a comment in each `About.xml` saying why. Order untouched, and no sorting rule is needed to keep them early.
+
 ### Added — RimArcho coexistence, now enforced on the write path
 
 RimArcho runs its own MCP server over the same `ModsConfig.xml`. Until now the only defence was a note in an `environment` block: advice, not a guard — and wrong field names at that.

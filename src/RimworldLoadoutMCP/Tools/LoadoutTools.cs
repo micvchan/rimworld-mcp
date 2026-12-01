@@ -72,7 +72,7 @@ internal static class LoadoutTools
     }
 
     [McpServerTool(Name = "check_load_order", ReadOnly = true, Idempotent = true),
-     Description("体检当前排序：重复 packageId、缺依赖、依赖未启用、依赖排在依赖方之后、版本不符、loadAfter/loadBefore 违规、声明不兼容却同时启用、以及有模组排在 Core 之前。返回按严重程度排序的问题清单与分类计数。")]
+     Description("体检当前排序：重复 packageId、缺依赖、依赖未启用、依赖排在依赖方之后、版本不符、loadAfter/loadBefore 违规、声明不兼容却同时启用、以及有模组排在 Core 之前。About.xml 自相矛盾（既依赖 X 又 loadBefore X）的按依赖排并单列说明；_State\\loadorder-exceptions.json 里登记的已知例外降为 info、列在 waived。返回按严重程度排序的问题清单与分类计数。")]
     public static string CheckLoadOrder(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("最多返回多少条问题，默认 40")] int top = 40,
@@ -92,6 +92,7 @@ internal static class LoadoutTools
             active = cat.Mods.Count(m => m.Active),
             errors = issues.Count(i => i.Severity == "error"),
             warnings = issues.Count(i => i.Severity == "warning"),
+            waivedCount = issues.Count(i => i.Waived),
             byCode,
             environment = RimArcho.Describe(Root(root), version),
             // 两个工具都会报"装了但没启用""缺依赖"。RimArcho 会真的合并 Def、模拟 PatchOperation，
@@ -103,7 +104,7 @@ internal static class LoadoutTools
                     packageIdAndOrder = "本工具 —— check_shadow 覆盖未启用副本，RimArcho 的 problems 不看这一层"
                 }
                 : null,
-            issues = issues.Take(top).Select(i => new
+            issues = issues.Where(i => !i.Waived).Take(top).Select(i => new
             {
                 severity = i.Severity,
                 code = i.Code,
@@ -112,9 +113,17 @@ internal static class LoadoutTools
                 position = i.Position,
                 message = i.Message
             }).ToArray(),
+            waived = issues.Where(i => i.Waived).Select(i => new
+            {
+                code = i.Code,
+                packageId = i.PackageId,
+                mod = i.Mod,
+                position = i.Position,
+                reason = i.Reason
+            }).ToArray(),
             verdict = issues.Any(i => i.Severity == "error")
                 ? "有硬错误：依赖/重复包名问题会让游戏加载出缺 Def，需先修"
-                : issues.Count > 0 ? "只有警告，可以启动" : "没有发现排序问题"
+                : issues.Any(i => i.Severity == "warning") ? "只有警告，可以启动" : "没有发现排序问题"
         });
     }
 

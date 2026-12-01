@@ -22,6 +22,18 @@
 
 ## [Unreleased]
 
+### 修正 — 自相矛盾的声明不再被当成「装坏了」
+
+剩下的三个硬错误不是三个排错。两个是真的，靠挪两个模组解决了；第三个是模组自己的 `About.xml` 里写了两句相反的话，而体检工具一直在随便挑一句、把另一句当错误。
+
+- `dependency_order_ignored`（info）：A 依赖 B，**同时**声明 `loadBefore B`，而 B 也声明 `loadAfter A`。两份文件其实一致地说「A 在前」，于是那句依赖只当「必须启用」、不再参与排序，而不是永远满足不了。`Layered Wall Destruction` ↔ 它的 `Additional Patches` 就是这个形状，以前每跑一次报一次 error。
+- `declaration_conflict`（info）：同样是自相矛盾，但 B 没有表态。此时按依赖排——补丁的 DLL 和 `PatchOperation` 都需要目标先加载——`loadBefore` 那句当无效声明，不算违规。`Miho - Monotail Patch` 属于这种。
+- 已知例外：`<root>\_State\loadorder-exceptions.json`，一个 `{packageId, code, reason}` 数组。命中的问题降成 `info`、带上理由，列在 `waived` 里而不是计入 errors/warnings。「我们决定就这么放着」变成一条有理由的记录，而不是体检悄悄闭嘴。
+
+实测（627 个启用模组）：3 个 error + 6 个 `load_after_violation` warning → **0 error，1 warning，1 waived，2 info**。两处搬动是 `[MICVCHAN] 堕天使任务奖励修复` 344 → 432（挪到它依赖的 `BetterMiliraFallenAngel` 之后）和 `Miho - Monotail Patch` 441 → 442（挪到本体之后）。waived 的是 `Nivarian Race`，它要求排在 `[FSF] Complex Jobs` 之后：Complex Jobs 自己 loadAfter 了约 110 个模组，而 Nivarian 后面还挂着 11 个附属模组，往哪边搬都是拿一个 warning 换几个 error。剩下那条 warning 是 Ratkin 的 `packageId` 改名——那是「Def 可能对不上」的实话，不是排序问题。
+
+那三条 `[MICVCHAN]` 调试补丁的 `load_after` 警告，错的是声明不是顺序。这几个模组是故意前置的：救援补丁必须在目标的静态构造跑起来之前就挂上，也就是必须比目标先加载。所以只把这几条的 `loadAfter` 改成 `loadBefore`，各自的 `About.xml` 里写了理由。顺序一个没动，也不需要额外排序规则把它们钉在前面。
+
 ### 新增 — 与 RimArcho 共存，这次在写路径上真的拦住了
 
 RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前唯一的防线是 `environment` 块里的一句话——那是建议，不是拦截，而且字段名还写错了。

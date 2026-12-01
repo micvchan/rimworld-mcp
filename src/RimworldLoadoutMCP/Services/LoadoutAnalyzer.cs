@@ -6,12 +6,15 @@ namespace RimworldLoadoutServer.Services;
 
 public sealed class Issue
 {
-    public string Severity { get; set; } = "warning"; // error / warning
+    public string Severity { get; set; } = "warning"; // error / warning / info
     public string Code { get; set; } = "";
     public string PackageId { get; set; } = "";
     public string Mod { get; set; } = "";
     public string Message { get; set; } = "";
     public int? Position { get; set; }
+    /// <summary>被 loadorder-exceptions.json 里的已知例外命中：降成 info，不再进 errors/warnings 计数。</summary>
+    public bool Waived { get; set; }
+    public string Reason { get; set; } = "";
 }
 
 public sealed class SaveInfo
@@ -173,15 +176,38 @@ public static class LoadoutAnalyzer
                 }
                 else if (d.OrderIndex > m.OrderIndex)
                 {
-                    issues.Add(new Issue
+                    // 同一个 About.xml 里既写「依赖 X」又写「loadBefore X」的模组是自相矛盾：
+                    // 依赖要求 X 先、loadBefore 要求 X 后，两个都满足是不可能的。
+                    var saysBefore = m.LoadBefore.Any(x => string.Equals(x, dep, StringComparison.OrdinalIgnoreCase));
+                    var otherSaysAfter = d.LoadAfter.Any(x => string.Equals(x, m.PackageId, StringComparison.OrdinalIgnoreCase));
+
+                    if (saysBefore && otherSaysAfter)
                     {
-                        Severity = "error",
-                        Code = "dependency_after_dependent",
-                        PackageId = m.PackageId,
-                        Mod = m.Name,
-                        Message = $"依赖 {dep}（{d.Name}）排在第 {d.OrderIndex + 1} 位，晚于本模组的第 {m.OrderIndex + 1} 位",
-                        Position = m.OrderIndex + 1
-                    });
+                        // 对方也声明 loadAfter 本模组 —— 两份文件互相印证「本模组在前」，
+                        // 所以把那句依赖只当「必须启用」，不参与排序（否则这对模组永远排不出来）。
+                        issues.Add(new Issue
+                        {
+                            Severity = "info",
+                            Code = "dependency_order_ignored",
+                            PackageId = m.PackageId,
+                            Mod = m.Name,
+                            Message = $"依赖 {dep}（{d.Name}）但双方都声明本模组在前（本 loadBefore、对方 loadAfter）；依赖只当「必须启用」，不参与排序",
+                            Position = m.OrderIndex + 1
+                        });
+                    }
+                    else
+                    {
+                        issues.Add(new Issue
+                        {
+                            Severity = "error",
+                            Code = "dependency_after_dependent",
+                            PackageId = m.PackageId,
+                            Mod = m.Name,
+                            Message = $"依赖 {dep}（{d.Name}）排在第 {d.OrderIndex + 1} 位，晚于本模组的第 {m.OrderIndex + 1} 位"
+                                      + (saysBefore ? "；同一份 About.xml 又写了 loadBefore 对方，两句互斥，按依赖排" : ""),
+                            Position = m.OrderIndex + 1
+                        });
+                    }
                 }
             }
 
@@ -204,6 +230,23 @@ public static class LoadoutAnalyzer
             {
                 if (!byPkg.TryGetValue(before, out var b) || !b.Active) continue;
                 if (b.OrderIndex < m.OrderIndex)
+                {
+                    // 自己写了 loadBefore 某个自己的依赖项：这句 loadBefore 必然做不到，
+                    // 已经在上面的依赖判定里按依赖排了，这里不再重复报一条警告。
+                    if (m.Dependencies.Any(x => string.Equals(x, before, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        issues.Add(new Issue
+                        {
+                            Severity = "info",
+                            Code = "declaration_conflict",
+                            PackageId = m.PackageId,
+                            Mod = m.Name,
+                            Message = $"About.xml 自相矛盾：既依赖 {before}（{b.Name}）又声明 loadBefore 对方；实际按依赖排，loadBefore 这句当无效",
+                            Position = m.OrderIndex + 1
+                        });
+                        continue;
+                    }
+
                     issues.Add(new Issue
                     {
                         Severity = "warning",
@@ -213,6 +256,7 @@ public static class LoadoutAnalyzer
                         Message = $"声明 loadBefore {before}（{b.Name}），但对方在第 {b.OrderIndex + 1} 位、本模组在第 {m.OrderIndex + 1} 位",
                         Position = m.OrderIndex + 1
                     });
+                }
             }
 
             foreach (var inc in m.IncompatibleWith)
@@ -267,11 +311,57 @@ public static class LoadoutAnalyzer
             }
         }
 
+        ApplyKnownExceptions(issues, cat.Root);
+
         return issues
             .Where(i => !string.IsNullOrEmpty(i.Code))
-            .OrderBy(i => i.Severity == "error" ? 0 : 1)
+            .OrderBy(i => i.Severity == "error" ? 0 : i.Severity == "warning" ? 1 : 2)
             .ThenBy(i => i.Position ?? int.MaxValue)
             .ToList();
+    }
+
+    /// <summary>
+    /// 已知例外：&lt;RIMWORLD_ROOT&gt;\_State\loadorder-exceptions.json。
+    /// 有些排序违规是「故意的」（比如调试补丁必须抢在别人前面），或者改动成本比违规本身更大；
+    /// 这类不要靠改顺序或改别人模组来消，记进这个文件、带上理由，体检时降成 info 并列在 waived 里。
+    ///
+    /// [ { "packageId": "keeptpa.nivarianrace", "code": "load_after_violation", "reason": "..." } ]
+    /// code 留空表示这个 packageId 的所有问题都算例外（不建议，容易盖掉真问题）。
+    /// </summary>
+    private static void ApplyKnownExceptions(List<Issue> issues, string root)
+    {
+        var path = Path.Combine(root, "_State", "loadorder-exceptions.json");
+        if (!File.Exists(path)) return;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            var items = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? doc.RootElement
+                : doc.RootElement.TryGetProperty("exceptions", out var arr) ? arr : default;
+            if (items.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+
+            foreach (var e in items.EnumerateArray())
+            {
+                var pkg = e.TryGetProperty("packageId", out var p) ? p.GetString() ?? "" : "";
+                var code = e.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "";
+                var reason = e.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "";
+                if (pkg.Length == 0) continue;
+                foreach (var i in issues)
+                {
+                    if (i.Waived) continue;
+                    if (!string.Equals(i.PackageId, pkg, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (code.Length > 0 && !string.Equals(i.Code, code, StringComparison.OrdinalIgnoreCase)) continue;
+                    i.Waived = true;
+                    i.Severity = "info";
+                    i.Reason = reason;
+                    i.Message += string.IsNullOrEmpty(reason) ? "（已知例外）" : $"（已知例外：{reason}）";
+                }
+            }
+        }
+        catch
+        {
+            // 例外文件写坏了就当没有；不要因为一个可选文件让整次体检失败。
+        }
     }
 
     // ---------------- 存档 ----------------
