@@ -1,25 +1,43 @@
 name: release
 
-# Pushing a v* tag builds the three servers and attaches the merged output
-# to the GitHub Release. Manual runs are allowed so a broken release can be
-# rebuilt without deleting the tag.
+# Pushing a v* tag builds the three servers and attaches the merged output to
+# the GitHub Release.
+#
+# A release that has already been published is treated as immutable: a manual
+# run against an existing tag builds, computes the digest and then *stops*
+# instead of re-uploading. That guard exists because it already went wrong
+# once - v0.3.0 was published at 07:12 and its asset was silently replaced at
+# 08:33 by a verification run, so anyone holding the first zip could no longer
+# match it against the page. Replacing is still possible, but only on request:
+# mode=replace.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to attach the build to"
+        description: "Existing tag to build for"
         required: true
+      mode:
+        description: "attach = never touch a published asset; replace = overwrite it"
+        type: choice
+        options: [attach, replace]
+        default: attach
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write   # only this job creates releases / uploads assets
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -39,7 +57,7 @@ jobs:
           # Each project ships its own copy of the shared dependencies.
           # Merge into one directory, keeping the first copy of any file and
           # failing loudly if two projects produced different content under
-          # the same name — that would mean the projects disagree on versions.
+          # the same name - that would mean the projects disagree on versions.
           $dist = 'dist'
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           $conflict = @()
@@ -64,29 +82,114 @@ jobs:
             ForEach-Object { "dist: $($_.Count) files, {0:N2} MB" -f ($_.Sum / 1MB) }
 
       - name: Package
+        id: pack
         shell: pwsh
         run: |
-          $tag = '${{ github.ref_name }}'
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $tag = '${{ inputs.tag }}' }
-          $zip = "rimworld-mcp-$tag-win-x64.zip"
+          $zip = "rimworld-mcp-$env:TAG-win-x64.zip"
           Compress-Archive -Path 'dist/*' -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "asset=$zip" >> $env:GITHUB_OUTPUT
-          Get-Item $zip | ForEach-Object { "{0} — {1:N2} MB" -f $_.Name, ($_.Length / 1MB) }
-        id: pack
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          Get-Item $zip | ForEach-Object { "{0} - {1:N2} MB - sha256 {2}" -f $_.Name, ($_.Length / 1MB), $hash }
 
       - name: Compose release notes (English + 中文)
         shell: pwsh
         run: |
           # Notes are generated from the two changelogs, not typed into the
           # release page. One place to edit, both languages on the download page.
-          $tag = '${{ github.ref_name }}'
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $tag = '${{ inputs.tag }}' }
-          ./make-release-notes.ps1 -Tag $tag -OutFile release-notes.md
+          ./make-release-notes.ps1 -Tag $env:TAG -OutFile release-notes.md
+          # The digest belongs on the page: without it a reader has no way to
+          # tell whether the zip they hold is the one that was published.
+          $asset = '${{ steps.pack.outputs.asset }}'
+          $hash = '${{ steps.pack.outputs.sha256 }}'
+          Add-Content release-notes.md ''
+          Add-Content release-notes.md "**SHA-256** (``$asset``):"
+          Add-Content release-notes.md ''
+          Add-Content release-notes.md '```'
+          Add-Content release-notes.md $hash
+          Add-Content release-notes.md '```'
+          Add-Content release-notes.md ''
+          Add-Content release-notes.md "Verify / 校验：``sha256sum $asset`` · PowerShell ``(Get-FileHash $asset -Algorithm SHA256).Hash``"
 
-      - name: Attach to the release
+      - name: Inspect what is already published
+        id: inspect
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $asset = '${{ steps.pack.outputs.asset }}'
+          $json = gh release view $env:TAG --json assets 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            "release_exists=false" >> $env:GITHUB_OUTPUT
+            "asset_exists=false" >> $env:GITHUB_OUTPUT
+            "published_sha=" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          "release_exists=true" >> $env:GITHUB_OUTPUT
+          $hit = ($json | ConvertFrom-Json).assets | Where-Object { $_.name -eq $asset }
+          if ($hit) {
+            "asset_exists=true" >> $env:GITHUB_OUTPUT
+            $d = $hit.digest -replace '^sha256:', ''
+            "published_sha=$d" >> $env:GITHUB_OUTPUT
+            "GitHub 上已有 $asset，digest sha256:$d，更新于 $($hit.updatedAt)"
+          } else {
+            "asset_exists=false" >> $env:GITHUB_OUTPUT
+            "published_sha=" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish (new release)
+        if: steps.inspect.outputs.release_exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.pack.outputs.asset }}
           body_path: release-notes.md
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: false
+          fail_on_unmatched_files: true
+
+      - name: Fill in a release that has no asset yet
+        if: steps.inspect.outputs.release_exists == 'true' && steps.inspect.outputs.asset_exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload $env:TAG '${{ steps.pack.outputs.asset }}'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release edit $env:TAG --notes-file release-notes.md
+          "已给此前没有 zip 的 release 补上附件（不构成覆盖）" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Replace a published asset (explicit)
+        if: inputs.mode == 'replace' && steps.inspect.outputs.asset_exists == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload $env:TAG '${{ steps.pack.outputs.asset }}' --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release edit $env:TAG --notes-file release-notes.md
+          @(
+            "**已按 mode=replace 覆盖已发布附件。**",
+            "",
+            "| | sha256 |",
+            "| --- | --- |",
+            "| 覆盖前 | `${{ steps.inspect.outputs.published_sha }}` |",
+            "| 覆盖后 | `${{ steps.pack.outputs.sha256 }}` |"
+          ) >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Keep the published build immutable
+        if: inputs.mode != 'replace' && steps.inspect.outputs.asset_exists == 'true'
+        shell: pwsh
+        run: |
+          # 默认路径：构建、算好 digest，然后什么都不覆盖。
+          # 真要换掉已发布的 zip 就显式传 mode=replace - 覆盖会让下载过的人对不上校验值。
+          @(
+            "**已发布的附件没有被改动。**",
+            "",
+            "| | sha256 |",
+            "| --- | --- |",
+            "| 已发布 | `${{ steps.inspect.outputs.published_sha }}` |",
+            "| 本次构建 | `${{ steps.pack.outputs.sha256 }}` |",
+            "",
+            "两者不同只说明这次构建产物和当初发布时不一样（工具链漂移很正常）。要覆盖请重新运行并选 `mode=replace`。"
+          ) >> $env:GITHUB_STEP_SUMMARY
+
