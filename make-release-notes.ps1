@@ -60,6 +60,8 @@ $sb.Add("``$asset`` — 三个 stdio MCP server，Windows x64，需要 .NET 8 �
 $sb.Add('')
 $sb.Add("**Full changelog / 完整更新记录:** [English](https://github.com/micvchan/rimworld-mcp/blob/master/CHANGELOG.md) · [中文](https://github.com/micvchan/rimworld-mcp/blob/master/CHANGELOG.zh-CN.md) · [compare]($compare)")
 
-$path = Join-Path $Root $OutFile
+# An absolute -OutFile must not be joined onto the repo root — Join-Path turns
+# "E:\repo" + "C:\temp\x.md" into a path under the repo instead.
+$path = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $Root $OutFile }
 Set-Content -LiteralPath $path -Value ($sb -join "`n") -Encoding UTF8
 "已生成 $OutFile（$version，英文 $($en ? '有' : '缺')，中文 $($zh ? '有' : '缺')）"
