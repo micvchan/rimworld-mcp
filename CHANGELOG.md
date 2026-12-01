@@ -4,6 +4,8 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-01
+
 ### Changed — a published release is no longer overwritten
 
 `softprops/action-gh-release` re-uploads whatever it is pointed at, so re-running the release workflow against an existing tag replaced that release's zip in place. It happened to v0.3.0: published at 07:12, asset rewritten at 08:33 by a verification run. Anyone holding the first zip could no longer match it against the page — and because that run built the default branch instead of the tag, the replacement was never the tag's code either.
@@ -180,6 +182,7 @@ First public release. Three MCP servers, 20 tools.
 - CI builds all three projects on push and PR
 - Everything runs locally: no network calls, caches under `<RIMWORLD_ROOT>\_State\`, deletable at any time
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.4.0
 [0.1.0]: https://github.com/micvchan/rimworld-mcp/releases/tag/v0.1.0
 
