@@ -21,7 +21,7 @@ public static class BuildTools
     {
         object Probe(string? path) => path == null
             ? new { path = (string?)null, exists = false }
-            : new { path, exists = Directory.Exists(path) };
+            : new { path = (string?)path, exists = Directory.Exists(path) };
 
         var root = RimWorldPaths.Root;
         var steam = RimWorldPaths.SteamRootOrNull;
