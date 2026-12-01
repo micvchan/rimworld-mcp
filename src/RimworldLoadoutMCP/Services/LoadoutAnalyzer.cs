@@ -312,7 +312,7 @@ public static class LoadoutAnalyzer
         }
 
         ApplyKnownExceptions(issues, cat.Root);
-        AppendConfigCopyCheck(issues, cat.Root, cat.ActiveIds);
+        AppendConfigCopyCheck(issues, cat.Root, cat.Version, cat.ModsConfigPath, cat.ActiveIds);
 
         return issues
             .Where(i => !string.IsNullOrEmpty(i.Code))
@@ -321,12 +321,35 @@ public static class LoadoutAnalyzer
             .ToList();
     }
 
-    /// <summary>游戏真正读取的那份 ModsConfig：LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config。</summary>
-    public static string GameConfigPath()
+    /// <summary>
+    /// 最近一次启动真正会读的 ModsConfig。判断依据是日志里的
+    /// “Save data folder overridden to X” —— GenFilePaths.ConfigFolderPath 就是 X\Config，
+    /// 所以带 -savedatafolder 启动时配置在存档目录下，不带时才是 LocalLow\...\Config。
+    /// </summary>
+    public static string ConfigPathOfLastLaunch(string root, string version)
     {
         var up = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(up, "AppData", "LocalLow", "Ludeon Studios",
-                            "RimWorld by Ludeon Studios", "Config", "ModsConfig.xml");
+        var low = Path.Combine(up, "AppData", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios");
+        var logs = new[]
+        {
+            Path.Combine(low, "Logs", "Player.log"),
+            Path.Combine(root, version + "-SaveData", "Player.log")
+        };
+        foreach (var log in logs)
+        {
+            if (!File.Exists(log)) continue;
+            try
+            {
+                var m = Regex.Matches(File.ReadAllText(log), @"Save data folder overridden to (.+)")
+                    .Cast<Match>().LastOrDefault();
+                if (m != null)
+                    return Path.Combine(m.Groups[1].Value.Trim(), "Config", "ModsConfig.xml");
+                // 日志在、但没这行 —— 这次启动没带 -savedatafolder，配置走默认位置。
+                return Path.Combine(low, "Config", "ModsConfig.xml");
+            }
+            catch { }
+        }
+        return "";
     }
 
     private static List<string> ReadActiveIds(string path)
@@ -346,14 +369,17 @@ public static class LoadoutAnalyzer
     }
 
     /// <summary>
-    /// 同一台机器上可以有两份 ModsConfig：`-savedatafolder` 那一份（本工具读的）和 LocalLow 那一份
-    /// （游戏实际读的）。只写一份、游戏按另一份启动，就是「体检 0 错误、进游戏顺序没变」的来源。
-    /// 这里只报告，不改文件：同步动作交给调用方决定。
+    /// 对比「本工具检查的那份」和「最近一次启动会读的那份」。
+    /// 正常安装里两者是同一个文件（都带 -savedatafolder）；只有不带参数启动过一次，
+    /// 才会出现一份 LocalLow 的副本。两份都在、内容不同，才报配置分叉——
+    /// 只报告，不改文件：同步动作交给调用方决定。
     /// </summary>
-    private static void AppendConfigCopyCheck(List<Issue> issues, string root, List<string> activeIds)
+    private static void AppendConfigCopyCheck(List<Issue> issues, string root, string version, string primaryPath, List<string> activeIds)
     {
-        var other = GameConfigPath();
-        if (!File.Exists(other)) return;
+        var other = ConfigPathOfLastLaunch(root, version);
+        if (string.IsNullOrEmpty(other) || !File.Exists(other)) return;
+        if (string.Equals(Path.GetFullPath(other), Path.GetFullPath(primaryPath), StringComparison.OrdinalIgnoreCase)) return;
+
         var otherIds = ReadActiveIds(other);
         if (otherIds.Count == 0) return;
 
@@ -375,7 +401,7 @@ public static class LoadoutAnalyzer
             Code = "config_copy_diverged",
             PackageId = "modsconfig",
             Mod = "ModsConfig.xml",
-            Message = $"游戏实际读取的是 {other}（{otherIds.Count} 条），和这里检查的那份不是同一个内容{detail}；只改一边会得到「体检通过、进游戏还是旧顺序」"
+            Message = $"最近一次启动会读 {other}（{otherIds.Count} 条），和这里检查的那份不是同一个文件/内容{detail}；只改一边会得到「体检通过、进游戏还是旧顺序」"
         });
     }
 

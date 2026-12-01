@@ -22,11 +22,11 @@
 
 ## [Unreleased]
 
-### 修正 — `check_load_order` 现在会发现它读的那份不是游戏加载的那份
+### 修正 — `check_load_order` 现在按日志判断「上一次启动到底读了哪份 `ModsConfig.xml`」
 
-这台机器上有两份 `ModsConfig.xml`：`-savedatafolder` 下面那份（`E:\RimWorld\1.7-SaveData\Config`），和游戏真正读的那份（`%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`，`Logs\Player.log` 就躺在它旁边，可以据此确认）。排序脚本两份都写，`archo save` 只写第一份，于是出现过「改完、体检 0 错误、进游戏还是旧顺序」：22:03 写的是存档目录那份，21:57 写的是 LocalLow 那份，91 个位置不一致。
+一台机器上可以有多份 `ModsConfig.xml`，而那个看起来最自然的猜测——「游戏读的是 `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`」——一旦带 `-savedatafolder` 启动就站不住。`Logs\Player.log` 里写着 `Save data folder overridden to E:\RimWorld\1.7-SaveData`，紧跟着的调用栈是 `GenFilePaths.get_SaveDataFolderPath() → FolderUnderSaveData() → get_ConfigFolderPath()`：配置目录**就是** `<存档目录>\Config`。1.6 那边有自己的 `1.6-SaveData\Config\ModsConfig.xml`（628 条，`ver=1.6.4871`）也是同一个道理，那是 1.6 自己写出来的。
 
-`check_load_order` 现在会比对两份，报 `config_copy_diverged`，带上两份的条目数和第一个不同的下标。正反两个方向都验过：把旧的那份放回去，它报 `首个不同在第 344 位（这里 mlie.superanimals / 那边 local.micvchan.milirarewardfix）`；同步之后这条消失。同步动作留给调用方——体检只报告，不替你判断哪份算数。
+所以这条检查不再写死路径：先从日志里读上一次启动的覆盖值，只有日志里没有这行（即没带参数的启动）才退回 LocalLow 那份；而且只有那份确实是**另一个文件、内容也不同**时才报 `config_copy_diverged`。当前这份安装上它保持沉默——日志指向 `E:\RimWorld\1.7-SaveData`，正是被检查的那个文件。早前某次不带参数启动留下的 LocalLow 副本，从此只算一个陈旧残留，不再被当成第二种权威来源。
 
 ### 修正 — 自相矛盾的声明不再被当成「装坏了」
 

@@ -20,11 +20,11 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
-### Fixed — `check_load_order` now notices when it is reading a copy the game does not load
+### Fixed — `check_load_order` learns which `ModsConfig.xml` the last launch actually read
 
-This machine has two `ModsConfig.xml` files: the one under `-savedatafolder` (`E:\RimWorld\1.7-SaveData\Config`) and the one the game actually reads (`%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config` — confirmed by `Logs\Player.log` living beside it). The sorter writes both, `archo save` writes only the first, so a reorder could be saved, verified as clean, and then be absent at launch. That happened: 22:03 write to the save-data copy, 21:57 in the LocalLow copy, 91 positions apart.
+A machine can hold more than one `ModsConfig.xml`, and the obvious guess — "the game reads `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`" — is wrong as soon as the game is launched with `-savedatafolder`. `Logs\Player.log` says `Save data folder overridden to E:\RimWorld\1.7-SaveData`, and the frames immediately under it are `GenFilePaths.get_SaveDataFolderPath() → FolderUnderSaveData() → get_ConfigFolderPath()`: the config folder *is* `<savedatafolder>\Config`. That is also why the 1.6 install owns a separate `1.6-SaveData\Config\ModsConfig.xml` (628 entries, `ver=1.6.4871`), written by the 1.6 game itself.
 
-`check_load_order` now compares the two and raises `config_copy_diverged` with both counts and the first differing index. Verified both directions: with the older copy in place it reported `首个不同在第 344 位（这里 mlie.superanimals / 那边 local.micvchan.milirarewardfix）`; after syncing, the warning is gone. The files were left to the caller to sync — the check reports, it does not guess which copy is authoritative.
+So the check no longer hard-codes a path. It reads the last launch's override out of the log, falls back to the LocalLow copy only when the log carries no such line (an un-parameterised launch), and raises `config_copy_diverged` only when that file really is a *different* file with different contents. On the current install it stays silent: the log points at `E:\RimWorld\1.7-SaveData`, which is the file being checked. A `LocalLow` copy left over from an earlier un-parameterised launch is then a stale artefact, not a second source of truth — reported, never silently treated as authoritative.
 
 ### Fixed — a declaration that contradicts itself is no longer reported as a broken install
 
