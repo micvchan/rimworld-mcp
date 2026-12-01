@@ -1,3 +1,8 @@
+---
+layout: default
+title: Troubleshooting
+---
+
 **English** | [中文](troubleshooting-zh.md)
 
 # Troubleshooting

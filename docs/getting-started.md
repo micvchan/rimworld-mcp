@@ -1,3 +1,8 @@
+---
+layout: default
+title: Getting started
+---
+
 **English** | [中文](getting-started-zh.md)
 
 # Getting started

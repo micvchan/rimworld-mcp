@@ -1,3 +1,8 @@
+---
+layout: default
+title: 安装与连接
+---
+
 [English](getting-started.md) | **中文**
 
 # 上手

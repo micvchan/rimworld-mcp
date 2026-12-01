@@ -1,3 +1,8 @@
+---
+layout: default
+title: 排障
+---
+
 [English](troubleshooting.md) | **中文**
 
 # 常见问题

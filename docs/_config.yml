@@ -5,4 +5,13 @@ show_downloads: true
 lang: en
 
 # Keep the site small and honest: no analytics, no tracking, no external widgets.
-plugins: []
+#
+# jekyll-relative-links rewrites relative `[x](faq.md)` into `faq.html` in the
+# generated site. Without it every in-site link pointed at a .md file Jekyll
+# never publishes, so navigation 404'd while the same links kept working when
+# the page was read on github.com.
+plugins:
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
