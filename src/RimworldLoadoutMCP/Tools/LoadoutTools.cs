@@ -578,6 +578,154 @@ internal static class LoadoutTools
         var arr = s.Split('\n').Where(l => l.Trim().Length > 0).ToArray();
         return string.Join("\n", arr.Skip(Math.Max(0, arr.Length - lines)));
     }
+
+    // ---------------- 存档编码 ----------------
+
+    /// <summary>只看文件头，不解压。压缩类的判定要便宜、要能对任何 .rws 用。</summary>
+    private static (string Kind, string Detail) ProbeEncoding(string path)
+    {
+        using var fs = File.OpenRead(path);
+        var b = new byte[4];
+        var n = fs.Read(b, 0, 4);
+        if (n >= 4 && b[0] == 0x28 && b[1] == 0xB5 && b[2] == 0x2F && b[3] == 0xFD)
+            return ("zstd", "zstd 帧（魔数 28 B5 2F FD）");
+        if (n >= 2 && b[0] == 0x1F && b[1] == 0x8B)
+            return ("gzip", "gzip（魔数 1F 8B）");
+        if (n >= 2 && b[0] == 0x50 && b[1] == 0x4B)
+            return ("zip", "zip 容器（魔数 50 4B）");
+        if (n >= 1 && b[0] == (byte)'<')
+            return ("xml", "明文 XML");
+        return ("unknown", "未知编码");
+    }
+
+    private static string? LatestSave(string r, string version)
+    {
+        var savesDir = Path.Combine(r, version + "-SaveData", "Saves");
+        if (!Directory.Exists(savesDir)) return null;
+        return new DirectoryInfo(savesDir).GetFiles("*.rws")
+            .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+    }
+
+    [McpServerTool(Name = "save_format", ReadOnly = true, Idempotent = true),
+     Description("判定一份 .rws 存档的编码方式（zstd / gzip / zip / 明文 XML），列出本机已启用、看起来在压缩存档的模组，并说明「发给没装那个模组的人会怎样」。只读文件头，不解压、不写文件。想知道对方为什么打不开这份存档，先跑这个。")]
+    public static string SaveFormat(
+        [Description("存档绝对路径，.rws；不传则取该版本 Saves 目录最新一份")] string? path = null,
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        path ??= LatestSave(r, version);
+        if (string.IsNullOrWhiteSpace(path)) return Json(new { error = "no_save_found" });
+        if (!File.Exists(path)) return Json(new { error = "file_not_found", path });
+
+        var (kind, detail) = ProbeEncoding(path);
+        var fi = new FileInfo(path);
+
+        var suspects = new List<object>();
+        try
+        {
+            foreach (var m in LoadoutCatalog.Build(r, version).Mods.Where(m => m.Active))
+            {
+                var hay = ((m.PackageId ?? "") + " " + (m.Name ?? "")).ToLowerInvariant();
+                if (hay.Contains("compress") || hay.Contains("压缩") || hay.Contains("壓縮"))
+                    suspects.Add(ModDto(m));
+            }
+        }
+        catch { /* 目录解析失败不该挡住编码判定 */ }
+
+        var effect = kind switch
+        {
+            "xml" => "明文 XML：任何 RimWorld 都能直接读，直接发就行。",
+            "zstd" => "zstd 压缩：写出它的那个模组不在场，对方打开会失败，而不是显示成乱码。",
+            "gzip" => "gzip 压缩：同上，需要对应模组才能读。",
+            "zip" => "zip 容器：不是 .rws 的正常形态，需要先解出里面的 .rws。",
+            _ => "编码无法识别，可能被别的工具处理过。"
+        };
+
+        return Json(new
+        {
+            ok = true,
+            path,
+            bytes = fi.Length,
+            modified = fi.LastWriteTime,
+            encoding = kind,
+            encodingDetail = detail,
+            readableByVanilla = kind == "xml",
+            compressedBy = suspects.Count > 0 ? suspects : null,
+            effect,
+            fix = kind == "xml" ? null : "要发给没装压缩模组的人：调 save_plain 导出明文副本，把那个文件发过去。"
+        });
+    }
+
+    [McpServerTool(Name = "save_plain", ReadOnly = false),
+     Description("把压缩过的 .rws 解出成明文 XML 副本，专为「我有压缩存档模组、对方没有」这种情况。原存档一字不动；输出到 _State\\plain\\，同名已存在就加时间戳。写完回读首字节确认真的是明文，返回新路径。")]
+    public static string SavePlain(
+        [Description("存档绝对路径，.rws；不传则取该版本 Saves 目录最新一份")] string? path = null,
+        [Description("输出目录；不传则写到 <root>\\_State\\plain")] string? outDir = null,
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        path ??= LatestSave(r, version);
+        if (string.IsNullOrWhiteSpace(path)) return Json(new { error = "no_save_found" });
+        if (!File.Exists(path)) return Json(new { error = "file_not_found", path });
+
+        var (kind, _) = ProbeEncoding(path);
+        if (kind == "zip")
+            return Json(new
+            {
+                error = "unsupported_container",
+                path,
+                message = "zip 容器不在处理范围：先解压出里面的 .rws，再对这个文件调一次。"
+            });
+
+        var dir = string.IsNullOrWhiteSpace(outDir) ? Path.Combine(r, "_State", "plain") : outDir!;
+        Directory.CreateDirectory(dir);
+
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var target = Path.Combine(dir, stem + ".plain.rws");
+        if (File.Exists(target))
+            target = Path.Combine(dir, stem + "." + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".plain.rws");
+
+        try
+        {
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Stream reader = input;
+            if (kind == "zstd") reader = new ZstdSharp.DecompressionStream(input);
+            else if (kind == "gzip") reader = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+
+            using (var output = File.Create(target))
+                reader.CopyTo(output);
+
+            // 回读：明文 .rws 可能是 '<' 开头，也可能带 UTF-8 BOM（EF BB BF）
+            string verify;
+            using (var check = File.OpenRead(target))
+            {
+                var head = new byte[4];
+                var n = check.Read(head, 0, 4);
+                var i = (n >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) ? 3 : 0;
+                verify = n > i && head[i] == '<'
+                    ? (i > 0 ? "通过：明文 XML（带 UTF-8 BOM）" : "通过：明文 XML")
+                    : $"异常：首个有效字节是 0x{(n > i ? head[i] : 0):X2}，不是明文 XML";
+            }
+
+            return Json(new
+            {
+                ok = verify.StartsWith("通过", StringComparison.Ordinal),
+                source = path,
+                output = target,
+                encoding = kind,
+                sourceBytes = new FileInfo(path).Length,
+                outputBytes = new FileInfo(target).Length,
+                verify,
+                note = "这份是明文存档，发给没装压缩模组的人可以直接载入。原存档没有改动。"
+            });
+        }
+        catch (Exception ex)
+        {
+            return Json(new { error = "decompress_failed", path, message = ex.Message });
+        }
+    }
 }
 
 

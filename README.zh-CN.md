@@ -19,7 +19,7 @@
 | server | 解决什么 | 工具数 |
 | --- | --- | --- |
 | `rimworld-log` | 几万行日志聚合成一条条可归因的错误，直接告诉你是哪个模组 | 5 |
-| `rimworld-loadout` | 模组清单、加载顺序体检、排序试跑、存档与清单是否匹配 | 6 |
+| `rimworld-loadout` | 模组清单、加载顺序体检、排序试跑、存档与清单是否匹配、1.6 模组移植到 1.7、存档编码判定与明文导出 | 11 |
 | `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因、扫描可疑文件与脚本 | 11 |
 
 三个 server 互相独立，可以只装一个。它们共享同一套路径约定（见下），也共享 `_State` 下的缓存目录。
@@ -86,6 +86,8 @@ dotnet build -c Release src/RimworldBuildMCP
 | `compat_plan` | 按目标版本给每个模组分级：已支持 / DLL 干净 / 纯 XML / 要实测 / 升不了 |
 | `compat_pack` | 在 `_Compat/<ver>/` 下生成升级副本，原模组一个字节都不动 |
 | `save_upgrade` | 旧存档迁移：改 `gameVersion`、重绑老 `packageId`、备份、回读校验 |
+| `save_format` | 判定存档编码（zstd / gzip / zip / 明文 XML），指出哪个已启用模组在压缩它，以及发给没装那个模组的人会怎样 |
+| `save_plain` | 把压缩存档解出成明文副本给我发出去；原存档不动，写完回读首字节确认 |
 
 ### rimworld-build
 

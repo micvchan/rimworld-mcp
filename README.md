@@ -17,7 +17,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | server | what it does | tools |
 | --- | --- | --- |
 | `rimworld-log` | Collapses a 100k-line log into attributable error signatures and names the mod behind each one | 5 |
-| `rimworld-loadout` | Mod list, load-order health check, dry-run sorting, save-vs-config matching | 6 |
+| `rimworld-loadout` | Mod list, load-order health check, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding | 11 |
 | `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts | 11 |
 
 They are independent — install only what you need. They share the same path conventions (below) and the same `_State` cache directory.
@@ -84,6 +84,8 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `compat_plan` | grade every mod for the target version: ready / DLL clean / XML only / needs testing / broken |
 | `compat_pack` | build an upgraded copy of an old mod under `_Compat/<ver>/` — the original is never touched |
 | `save_upgrade` | migrate an old save: rewrite `gameVersion`, rebind legacy `packageId`s, back up, verify by re-reading |
+| `save_format` | decide how a `.rws` is stored (zstd / gzip / zip / plain XML), name the active mod responsible, and state what happens when someone without it opens the file |
+| `save_plain` | decompress a save into a plain-text copy you can hand to a player without the compression mod; the original is untouched and the output is re-read to prove it |
 
 ### rimworld-build
 

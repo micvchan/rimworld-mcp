@@ -13,14 +13,25 @@ public static class SecurityTools
     [McpServerTool, Description("静态扫描一个目录里除了正常模组内容之外的东西：可执行文件、脚本、多重扩展名伪装、无扩展名的 PE、符号链接/junction、体积异常的文件、带 DTD/ENTITY 的 XML、放在 Assemblies 之外的程序集、隐藏或系统属性。只读文件头和文件名，不执行、不加载、不解析实体，所以扫来路不明的目录本身是安全的。返回 verdict：clean（没发现）、review（有值得看一眼的）、suspicious（有明确可执行或链接类）。")]
     public static string scan_mod(
         [Description("要扫的目录绝对路径。可以是单个模组根，也可以是工坊的 294100 目录或 1.7\\Mods，一次过一遍")] string path,
-        [Description("文件数上限，默认 20000，防止误传磁盘根目录时卡死")] int maxFiles = 20000)
+        [Description("文件数上限，默认 20000，防止误传磁盘根目录时卡死")] int maxFiles = 20000,
+        [Description("要跳过的相对路径片段，逗号分隔，不区分大小写。比如 \"Preloader\\FastStartPreloader,P_3742757350\\Native\"。_State\\scan_allow.txt 里的行会自动合并进来，一份放过一次就不用每次传")] string? ignore = null)
     {
         try
         {
             if (!Directory.Exists(path))
                 return JsonSerializer.Serialize(new { ok = false, error = "not_found", message = "目录不存在", path }, J);
 
-            var report = SecurityScan.Scan(path, Math.Max(1, maxFiles));
+            var ignores = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ignore))
+                ignores.AddRange(ignore.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+            var allowFile = Path.Combine(RimWorldPaths.Root, "_State", "scan_allow.txt");
+            if (File.Exists(allowFile))
+                ignores.AddRange(File.ReadAllLines(allowFile)
+                    .Select(l => l.Trim())
+                    .Where(l => l.Length > 0 && !l.StartsWith("#")));
+
+            var report = SecurityScan.Scan(path, Math.Max(1, maxFiles), ignores);
             var byCat = report.Findings
                 .GroupBy(f => f.Category)
                 .ToDictionary(g => g.Key, g => g.Count());
@@ -33,6 +44,7 @@ public static class SecurityTools
                 bytes = report.Bytes,
                 truncated = report.Truncated,
                 verdict = report.Verdict,
+                ignored = ignores,
                 counts = byCat,
                 findings = report.Findings
                     .OrderBy(f => f.Level == "suspicious" ? 0 : 1)

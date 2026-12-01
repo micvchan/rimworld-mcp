@@ -48,8 +48,9 @@ public static class SecurityScan
 
     private const long OversizedBytes = 32L * 1024 * 1024;
     private const long XmlProbeBytes = 8192;
+    private const int MaxDepth = 12;
 
-    public static ScanReport Scan(string root, int maxFiles)
+    public static ScanReport Scan(string root, int maxFiles, IEnumerable<string>? ignore = null)
     {
         var report = new ScanReport { Root = root };
         if (!Directory.Exists(root))
@@ -58,18 +59,37 @@ public static class SecurityScan
             return report;
         }
 
+        var ignores = (ignore ?? Enumerable.Empty<string>())
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .ToList();
+
+        // 自己递归，不用 RecurseSubdirectories：那个会跟进 junction 目录，
+        // 把别的盘或上一层目录再数一遍，文件数和体积都会虚高。
+        // 而 AttributesToSkip = ReparsePoint 又会让链接本身整个从结果里消失。
         var opts = new EnumerationOptions
         {
-            RecurseSubdirectories = true,
+            RecurseSubdirectories = false,
             IgnoreInaccessible = true,
-            // 0 而不是默认值：隐藏/系统属性的文件正是最该被看见的那一类
-            AttributesToSkip = 0,
-            MaxRecursionDepth = 12
+            AttributesToSkip = FileAttributes.None
         };
 
-        foreach (var file in Directory.EnumerateFiles(root, "*", opts))
+        var stack = new Stack<(string Dir, int Depth)>();
+        stack.Push((root, 0));
+
+        while (stack.Count > 0)
         {
             if (report.Files >= maxFiles) { report.Truncated = true; break; }
+
+            var (dir, depth) = stack.Pop();
+
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, "*", opts); }
+            catch { continue; }
+
+            foreach (var file in files)
+            {
+                if (report.Files >= maxFiles) { report.Truncated = true; break; }
 
             FileInfo fi;
             try { fi = new FileInfo(file); } catch { continue; }
@@ -79,6 +99,8 @@ public static class SecurityScan
             report.Bytes += fi.Length;
 
             var rel = System.IO.Path.GetRelativePath(root, file);
+            if (IsIgnored(rel, ignores)) continue;
+
             var name = fi.Name;
             var ext = fi.Extension;
             var attrs = fi.Attributes;
@@ -138,9 +160,44 @@ public static class SecurityScan
                 && !rel.Contains(@"Assemblies\", StringComparison.OrdinalIgnoreCase))
                 Add(report, "stray-assembly", "review", rel,
                     "程序集不在 Assemblies 目录下：游戏不会加载它，但审计会读到", fi.Length);
+            }
+
+            if (depth >= MaxDepth) continue;
+
+            IEnumerable<string> dirs;
+            try { dirs = Directory.EnumerateDirectories(dir, "*", opts); }
+            catch { continue; }
+
+            foreach (var d in dirs)
+            {
+                var relDir = System.IO.Path.GetRelativePath(root, d);
+                if (IsIgnored(relDir, ignores)) continue;
+
+                DirectoryInfo di;
+                try { di = new DirectoryInfo(d); } catch { continue; }
+
+                // 目录级 junction：记一笔，但不进去，否则同一个文件会被数两遍
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    string t = "";
+                    try { t = di.LinkTarget ?? ""; } catch { }
+                    Add(report, "link", "review", relDir + "\\",
+                        "目录挂载点（junction/符号链接），未进入以免重复计数。目标：" + (string.IsNullOrEmpty(t) ? "无法解析" : t), 0);
+                    continue;
+                }
+
+                stack.Push((d, depth + 1));
+            }
         }
 
         return report;
+    }
+
+    private static bool IsIgnored(string relPath, List<string> ignores)
+    {
+        foreach (var pat in ignores)
+            if (relPath.Contains(pat, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     private static void Add(ScanReport r, string cat, string level, string path, string detail, long bytes) =>

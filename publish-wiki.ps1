@@ -29,6 +29,8 @@ $map = [ordered]@{
     'troubleshooting.md'     = 'Troubleshooting.md'
     'cookbook.md'            = 'Cookbook.md'
     'compatibility-layer.md' = 'Compatibility-Layer.md'
+    'compat-mods.md'         = 'Compatible-Mods.md'
+    'external-tools.md'      = 'External-Tools.md'
     'security.md'            = 'Security.md'
     'faq.md'                 = 'FAQ.md'
 }

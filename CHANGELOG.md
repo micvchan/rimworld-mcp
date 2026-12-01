@@ -4,7 +4,27 @@ All notable changes to this project. Dates are ISO. Versions follow [SemVer](htt
 
 ## [Unreleased]
 
-Nothing yet.
+### Added — save-file portability
+
+A save written with a compression mod is a zstd frame, not XML. Send it to a player who does not have that mod and their game fails to open it. Two tools now make that a solvable problem instead of an explanation.
+
+- **`save_format`** (read-only) — reads the first four bytes of a `.rws` and reports `zstd` / `gzip` / `zip` / `xml`, plus which active mod is responsible (matched on `AmCh.SaveFileCompression`, `Revolus.Compressor`, `Mlie.SavegameCompressor`, `InsertKey.RWSCompressor`, `Keepercraft.RimKeeperSaves`) and what happens on the other side.
+- **`save_plain`** — decompresses to a **new** file under `_State\plain\`, leaves the original untouched, and re-reads the output's first bytes to prove it starts with `<?xml`. Handles a UTF-8 BOM, which real saves have and a naive first-byte check rejects. Measured on a real save: 5,280,818 B zstd → 75,175,986 B XML.
+
+### Fixed — `scan_mod` followed directory junctions
+
+`scan_mod` used `RecurseSubdirectories = true` with `AttributesToSkip = 0`. The intent was to see hidden and system files; the effect was to **walk into junctions**, so workshop folders linked under `<version>\Mods\` were counted a second time. A 36,888-file install reported `files: 40000, truncated: true, 3.3 GB` — the real numbers are 36,888 files / 1.66 GB.
+
+The scan now recurses itself, records a junction as `link` (level `review`), and does not descend. Hidden and system files are still reported, because `AttributesToSkip` is no longer used to control either.
+
+### Added — allowlist for `scan_mod`
+
+`ignore` takes comma-separated case-insensitive path substrings, and `<root>\_State\scan_allow.txt` is merged into every call (one per line, `#` comments). This is for files you built yourself or have already vouched for — the alternative is suppressing a whole category, which hides the next real finding too.
+
+### Added — documentation by mod category
+
+- `docs/compat-mods.md` — mods grouped by what they change on disk (save encoding, patch frameworks, preloaders, save manipulation), each with the `packageId`, the conflict set, and the tool that deals with it.
+- `docs/external-tools.md` — RimArcho, the workshop, decompilers: which file each one owns and in what order they overwrite each other.
 
 ## [0.2.0] — 2026-12-01
 
