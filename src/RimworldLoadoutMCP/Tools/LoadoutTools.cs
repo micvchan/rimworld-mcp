@@ -93,6 +93,7 @@ internal static class LoadoutTools
             errors = issues.Count(i => i.Severity == "error"),
             warnings = issues.Count(i => i.Severity == "warning"),
             byCode,
+            environment = RimArcho.Describe(Root(root), version),
             issues = issues.Take(top).Select(i => new
             {
                 severity = i.Severity,
@@ -221,6 +222,7 @@ internal static class LoadoutTools
                 moves = moves.Take(60).ToArray(),
                 warnings = string.IsNullOrWhiteSpace(run.Warnings) ? null : run.Warnings,
                 durationMs = run.DurationMs,
+                environment = RimArcho.Describe(r, version),
                 note = "这是副本上的预演结果，真实 ModsConfig 未被修改"
             });
         }
@@ -309,5 +311,7 @@ internal static class LoadoutTools
         return string.Join("\n", arr.Skip(Math.Max(0, arr.Length - lines)));
     }
 }
+
+
 
 

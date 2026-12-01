@@ -1,0 +1,161 @@
+# RimWorld MCP 工具集
+
+三个独立的 [MCP](https://modelcontextprotocol.io) server，把 RimWorld 模组排障里最耗时间的四件事变成工具调用：**看日志、管清单、编译、查 API**。
+
+面向的场景很具体：几百个模组、1.6 与 1.7 双版本共存、一个报错在日志里刷上千行、改一次配置要启动游戏验证一次。
+
+> 非官方项目，与 Ludeon Studios 无关。需要自备正版 RimWorld。
+
+英文说明见 [README.md](README.md)。
+
+## 三个 server
+
+| server | 解决什么 | 工具数 |
+| --- | --- | --- |
+| `rimworld-log` | 几万行日志聚合成一条条可归因的错误，直接告诉你是哪个模组 | 5 |
+| `rimworld-loadout` | 模组清单、加载顺序体检、排序试跑、存档与清单是否匹配 | 6 |
+| `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因 | 9 |
+
+三个 server 互相独立，可以只装一个。它们共享同一套路径约定（见下），也共享 `_State` 下的缓存目录。
+
+## 要求
+
+- Windows（工具大量依赖 Steam 目录结构与游戏安装布局）
+- .NET 8 SDK
+- 正版 RimWorld，1.6 或 1.7
+- 1.6 / 1.7 两套游戏目录，约定为 `<RIMWORLD_ROOT>\1.6`、`<RIMWORLD_ROOT>\1.7`
+
+## 快速开始
+
+```powershell
+git clone https://github.com/micvchan/rimworld-mcp
+cd rimworld-mcp
+dotnet build -c Release src/RimworldLogMCP
+dotnet build -c Release src/RimworldLoadoutMCP
+dotnet build -c Release src/RimworldBuildMCP
+```
+
+然后把 `config/mcp.example.json` 里的路径换成自己的，加进 MCP 客户端配置。
+
+第一次用之前，先让客户端调用 `rimworld-build` 的 **`config`** 工具。它会把解析到的根目录、Steam、工坊、本地模组目录、各版本目录是否存在全部列出来。路径不对就在这里一眼看到，不用等某个工具莫名其妙失败。
+
+## 路径怎么解析
+
+全部可以用环境变量覆盖，找不到时会给出明确提示，而不是默默用一个写死的路径。
+
+| 变量 | 含义 | 不给时 |
+| --- | --- | --- |
+| `RIMWORLD_ROOT` | 包含 `1.6` / `1.7` 子目录的工作根目录 | 尝试从 Steam 安装目录推断（要求该目录下确实有 `1.6` 或 `1.7`），否则报错 |
+| `RIMWORLD_STEAM` | Steam 根目录 | 依次探测常见安装位置（`Program Files (x86)\Steam`、`D:\Steam`、`SteamLibrary` 等） |
+| `RIMWORLD_MODS` | 本地自建模组目录 | `<RIMWORLD_STEAM>\steamapps\common\RimWorld\Mods` |
+| `RIMWORLD_VERSION` | 默认版本，`1.6` 或 `1.7` | `1.7` |
+| `RIMWORLD_CORE_FIRST` | 额外要求「最先加载」的 packageId，逗号分隔（自己的前置模组用） | 只认启动运行时、Harmony、加载进度条、游戏本体 |
+
+## 工具一览
+
+### rimworld-log
+
+| 工具 | 作用 |
+| --- | --- |
+| `list_logs` | 列出某版本可用的日志，确认该读哪一份 |
+| `log_summary` | 按异常签名聚合，返回次数、首末出现位置、样例栈，并把每条归因到模组 |
+| `log_attribute` | 把任意异常类型 / 命名空间 / 栈帧归因到具体模组，或判定为原版 |
+| `log_diff` | 对比改前改后两份日志，只回新增、消失、次数变化的签名 |
+| `log_watch` | 按字节偏移增量读取正在运行的日志，反复调用不会重复 |
+
+[![log_summary 输出](docs/images/log-summary.png)](docs/images/log-summary.png)
+
+上图是真实输出：一份 281 行的会话日志，220 条报错聚成 220 个签名，其中 124 条归到同一个种族模组。
+
+### rimworld-loadout
+
+| 工具 | 作用 |
+| --- | --- |
+| `list_mods` | 列出当前清单里的模组、依赖、是否缺失 |
+| `check_load_order` | 加载顺序体检：依赖是否在前、有无循环、有无重复，并附带环境提示 |
+| `check_save` | 存档与当前清单是否匹配，缺哪些模组 |
+| `sort_plan` | 在临时目录试跑排序脚本，只 diff 结果，不动真实配置 |
+| `sort_apply` | 应用排序（会先备份；游戏在跑时拒绝写入） |
+| `save_baseline` | 更新「已验证可载入」的基线，必须显式确认存档能载入 |
+
+### rimworld-build
+
+| 工具 | 作用 |
+| --- | --- |
+| `config` | 自检：报告解析到的所有路径与环境变量 |
+| `list_projects` | 列出本机带源码的模组工程，标出源码是否比已装 DLL 新 |
+| `build_mod` | 编译。有 `build.ps1` 就沿用项目自己的脚本，没有就用 SDK 里的 csc 直编 |
+| `api_check` | 检查一个 DLL 引用的类型 / 成员 / 签名在目标版本是否还存在 |
+| `check_mod` | 整包体检，不需要先编译：XML 的 Class、源码里的反射、Harmony 目标 |
+| `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读复检 |
+| `type_info` | 查目标版本里某类型是否存在、有哪些成员（含参数个数与参数类型） |
+| `audit_mods` | 批量审计某个版本下所有模组的 DLL，按 SHA-256 缓存，只重查变过的 |
+| `diagnose` | 从报错文本或日志里抓类型名，报告谁定义了它、谁引用了它 |
+
+[![audit_mods 输出](docs/images/audit-mods.png)](docs/images/audit-mods.png)
+
+561 个 DLL（另有 1781 个属于别的版本被跳过），113 个有错，按错误码从多到少排列。
+
+[![diagnose 输出](docs/images/diagnose.png)](docs/images/diagnose.png)
+
+同一个缺失类型走完原版索引、全部模组程序集与补丁 XML 后的结论。
+
+## 静态检查查到什么程度
+
+`api_check`、`check_mod`、`audit_mods` 不只比名字，还会比：
+
+- **参数个数**（同名不同参数的重载）
+- **参数类型**（`SetQuality(QualityCategory, ArtGenerationContext)` 在 1.7 变成可空类型，这种会报出来）
+- **基类链**（`Pawn.Map` 声明在 `Thing` 上，不会误报）
+- **Harmony 特性里的目标方法签名**（解析特性 blob，不是猜字符串）
+
+判定的严重程度分三种：`error` 是确定会在运行时炸，`warn` 是需要人工确认（比如可选兼容补丁引用了没装的模组），`info` 是提示。
+
+## 批量升级审计
+
+`audit_mods` 会扫 `<root>/<版本>/Mods`、`<root>/Mods`、本地模组目录以及可选的额外目录下的所有 `*.dll`，按 SHA-256 缓存到 `_State/build/audit_<版本>.json`，第二次跑只重查变过的 DLL，同时输出一份 CSV。
+
+`strictVersion=true`（默认）会跳过路径上属于别的版本的 DLL。双版本安装下这条很关键：不过滤时两个版本的 DLL 混在一起查，第一次实测出 11871 条 error，全是噪声；过滤后剩 561 个 DLL，结果才可用。
+
+## 跨工具归因
+
+`diagnose` 把另外两个 server 的结论接起来。喂给它一条 `log_summary` 的签名或一段原始报错，它会：
+
+1. 用正则从 `Could not load type`、`Could not resolve cross-reference`、`Type '…'`、`MissingMethodException` 里抓类型名
+2. 对照目标版本的原版类型索引
+3. 遍历每个模组程序集的元数据（TypeRef / TypeDef），找出谁**定义**、谁**引用**了这个类型，并标出哪些模组是启用状态
+4. 扫补丁 XML 里的 `Class=` 引用
+5. 给出判定：原版有但被重写、有模组定义但没启用、没有任何模组定义（并列出引用它的模组）
+
+## 与 RimArcho 共存
+
+RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它、也没有包它，只是让两边能在同一套安装上共存：
+
+- `rimworld-log` 会把 `<root>/<版本>-SaveData` 下的 `ArchoMonitor.log` / `ArchoMonitor-prev.log` 也算作候选日志（`kind: archomonitor`），RimArcho 录的会话不用手动复制就能分析
+- `rimworld-loadout` 的 `check_load_order` 会返回一个 `environment` 块：RimArcho 是否安装、这份 `ModsConfig.xml` 是否由它管理（存在 `ModsConfig.xml.rimarcho.bak` 即视为管理过），并给出明确提示——它下次 save / launch 会用自己的列表覆盖这里写入的顺序
+- `sort_plan` / `sort_apply` 照常可用，但冲突会在动手前说出来，而不是事后才发现
+
+## 已知边界
+
+- 参数类型按全名字符串比较，泛型形参用 `!0` / `!!0` 占位，写法完全一致才判等
+- 字段引用只比名字，不查类型
+- 反射字符串只扫源码；没有源码的模组里 `Type.GetType("...")` 查不到
+- Harmony 的 `MethodType` 等枚举参数按字节跳过，不参与校验
+- XML 里引用未安装模组的类型会给 `warn` 而不是 `error`，这类误报需要人工判断
+
+## 隐私
+
+全本地运行，不联网，不上传任何内容。所有缓存写在 `<RIMWORLD_ROOT>\_State\` 下，可以直接删，删了下次自动重建。
+
+## 没包含什么
+
+仓库里**不含**以下内容，请自备：
+
+- RimWorld 游戏文件（`Assembly-CSharp.dll`、`UnityStubs.dll`、`UnityEngine*.dll`）
+- 任何模组的 DLL 或 XML
+- Harmony 及其二进制（构建时通过 NuGet 引用）
+- 其他人的第三方工具或其中任何代码
+
+## License
+
+MIT，见 `LICENSE`。作者：micvchan。

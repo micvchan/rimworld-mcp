@@ -334,6 +334,166 @@ public static class BuildTools
             return Err("install_failed", ex.Message);
         }
     }
+    [McpServerTool, Description("批量审计整机所有模组 DLL：按文件 hash 缓存，只重查变过的那些，输出按严重度排序的清单并写一份 CSV。用于「刚更新了一批模组，哪些会炸」。第一次跑会慢（要扫上百个 DLL），之后命中缓存是秒级。")]
+    public static string audit_mods(
+        [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("只返回有问题的（默认 true）")] bool onlyProblems = true,
+        [Description("返回条数上限，默认 40")] int top = 40,
+        [Description("额外的搜索根目录（可选）")] string? extraDir = null,
+        [Description("是否同时校验 Harmony 目标方法，默认 true；关掉更快")] bool harmony = true,
+        [Description("只检查与目标版本匹配的目录（如 1.7 下的 Assemblies），避免把 1.6 的旧 DLL 一起报错，默认 true")] bool strictVersion = true)
+    {
+        var ver = S(version);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var (items, fromCache, checkedNow, auditMs, skipped) = Audit.Run(Root, ver, extraDir, harmony, strictVersion);
+
+        var all = items
+            .OrderByDescending(i => i.Errors)
+            .ThenByDescending(i => i.Warnings)
+            .ThenBy(i => i.PackageId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var shown = onlyProblems
+            ? all.Where(i => i.Errors > 0 || i.Warnings > 0).ToList()
+            : all;
+
+        var csv = Audit.WriteCsv(Audit.CsvPath(Root, ver), all);
+
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            version = ver,
+            dllCount = items.Count,
+            skippedOtherVersions = skipped,
+            fromCache,
+            checkedNow,
+            withErrors = items.Count(i => i.Errors > 0),
+            withWarnings = items.Count(i => i.Errors == 0 && i.Warnings > 0),
+            clean = items.Count(i => i.Errors == 0 && i.Warnings == 0),
+            errorsTotal = items.Sum(i => i.Errors),
+            warningsTotal = items.Sum(i => i.Warnings),
+            auditMs,
+            totalMs = sw.ElapsedMilliseconds,
+            csv,
+            byCode = items.SelectMany(i => i.ByCode)
+                          .GroupBy(k => k.Key)
+                          .Select(g => new { code = g.Key, count = g.Sum(x => x.Value) })
+                          .OrderByDescending(x => x.count).ToList(),
+            items = shown.Take(top).Select(i => new
+            {
+                packageId = i.PackageId,
+                mod = i.Mod,
+                errors = i.Errors,
+                warnings = i.Warnings,
+                byCode = i.ByCode,
+                samples = i.Samples,
+                dll = i.Dll
+            })
+        }, J);
+    }
+
+
+    [McpServerTool, Description("跨工具归因：把日志里「找不到类型」的报错，反查成「哪个模组引用了它、谁应该定义它、那个模组有没有启用」。可以直接贴报错文本，也能读日志文件。把 rimworld-log 的结果接到 rimworld-build 的静态扫描上。")]
+    public static string diagnose(
+        [Description("报错文本或日志片段（与 logPath 二选一）")] string? errorText = null,
+        [Description("日志文件路径（与 errorText 二选一）")] string? logPath = null,
+        [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("最多分析多少个类型，默认 20")] int maxTypes = 20,
+        [Description("额外的搜索根目录（可选）")] string? extraDir = null)
+    {
+        var ver = S(version);
+        var text = errorText ?? "";
+        if (string.IsNullOrWhiteSpace(text) && !string.IsNullOrWhiteSpace(logPath))
+        {
+            if (!File.Exists(logPath))
+                return Err("log_not_found", "日志文件不存在：" + logPath);
+            try
+            {
+                var fi = new FileInfo(logPath);
+                using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var take = (int)Math.Min(fi.Length, 8 * 1024 * 1024);
+                if (fi.Length > take) fs.Seek(fi.Length - take, SeekOrigin.Begin);
+                using var sr = new StreamReader(fs);
+                text = sr.ReadToEnd();
+            }
+            catch (Exception ex)
+            {
+                return Err("log_read_failed", ex.Message);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+            return Err("no_input", "给 errorText 或 logPath 其中一个，例如把 rimworld-log 里某条 error 的样例栈贴进来。");
+
+        var types = Diagnose.ExtractTypes(text, Math.Clamp(maxTypes, 1, 40));
+        if (types.Count == 0)
+            return Err("no_type_found", "没从文本里认出类型名。贴完整的异常行（含 Could not load type 之类）更稳。");
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var idx = RefIndex.Build(Root, Path.Combine(Root, ver), ver);
+        var targets = types.ToHashSet(StringComparer.Ordinal);
+
+        var (dlls, _) = Audit.Dlls(Root, ver, extraDir, true);
+        var dllToMod = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in dlls)
+        {
+            var pkg = Audit.PackageIdOf(d);
+            dllToMod[d] = pkg.Length > 0 ? pkg : new DirectoryInfo(Path.GetDirectoryName(d)!).Parent?.Name ?? Path.GetFileNameWithoutExtension(d);
+        }
+
+        var modRoots = new List<string> { Path.Combine(Root, ver, "Mods"), Path.Combine(Root, "Mods") };
+        var localMods = RimWorldPaths.LocalModsDir;
+        if (localMods != null) modRoots.Add(localMods);
+        if (!string.IsNullOrWhiteSpace(extraDir)) modRoots.Add(extraDir!);
+
+        var dllRefs = Diagnose.ScanDlls(dlls, targets, dllToMod);
+        var xmlRefs = Diagnose.ScanXml(modRoots.Where(Directory.Exists), targets);
+        var enabled = Diagnose.EnabledMods(Root, ver);
+
+        var rows = new List<object>();
+        foreach (var t in types)
+        {
+            var inVanilla = idx.HasType(t);
+            var defined = dllRefs.TryGetValue(t, out var dr) ? dr.Where(x => x.EndsWith(" (定义)")).Select(x => x[..^5]).ToList() : new List<string>();
+            var referenced = dllRefs.TryGetValue(t, out var rr) ? rr.Where(x => !x.EndsWith(" (定义)")).ToList() : new List<string>();
+            var xml = xmlRefs.TryGetValue(t, out var xr) ? xr : new List<string>();
+
+            string verdict;
+            if (inVanilla)
+                verdict = "原版索引里有这个类型，报错更可能来自加载顺序，或该类型被别的模组重写了";
+            else if (defined.Count > 0)
+            {
+                var off = defined.Where(d => !enabled.Contains(d)).ToList();
+                verdict = off.Count > 0
+                    ? "定义它的模组没启用：" + string.Join("、", off)
+                    : "定义它的模组已启用，但仍加载失败，看该模组自身是否编译失败";
+            }
+            else if (referenced.Count > 0 || xml.Count > 0)
+                verdict = "没有任何已装模组定义它，引用它的模组是主要嫌疑（多半缺前置）";
+            else
+                verdict = "已装模组里没人引用它，可能是可选兼容补丁引用了未安装的模组，通常可以忽略";
+
+            rows.Add(new
+            {
+                type = t,
+                inVanilla,
+                definedBy = defined.Select(x => new { packageId = x, enabled = enabled.Contains(x) }),
+                referencedBy = referenced,
+                xmlRefs = xml,
+                verdict
+            });
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            version = ver,
+            typeCount = types.Count,
+            dllsScanned = dlls.Count,
+            ms = sw.ElapsedMilliseconds,
+            rows
+        }, J);
+    }
 
     [McpServerTool, Description("查询目标版本里的类型与成员，用来写补丁时确认 API 到底叫什么、还在不在。给 typeName 返回该类型的全部成员；给 keyword 返回匹配的类型名。")]
     public static string type_info(
@@ -378,5 +538,7 @@ public static class BuildTools
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max] + "\n…（已截断）";
 }
+
+
 
 

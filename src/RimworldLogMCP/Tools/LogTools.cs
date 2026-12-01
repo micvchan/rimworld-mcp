@@ -34,6 +34,21 @@ public static class LogTools
             .FirstOrDefault()?.FullName;
     }
 
+    /// <summary>
+    /// RimArcho 的 ArchoMonitor 也会在 &lt;root&gt;\&lt;ver&gt;-SaveData 下写 ArchoMonitor.log，
+    /// 内容格式与 Player.log 相同，这里一并当候选来源。
+    /// </summary>
+    private static string? LatestArchoMonitorLog(string saveData)
+    {
+        var best = new[] { "ArchoMonitor.log", "ArchoMonitor-prev.log" }
+            .Select(n => Path.Combine(saveData, n))
+            .Where(File.Exists)
+            .Select(p => new FileInfo(p))
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .FirstOrDefault();
+        return best?.FullName;
+    }
+
     private static string? UnityPlayerLog() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "..", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios", "Player.log");
@@ -46,6 +61,8 @@ public static class LogTools
         if (File.Exists(player)) list.Add((player, "player"));
         var rd = LatestRimDoctorLog(saveData);
         if (rd != null) list.Add((rd, "rimdoctor"));
+        var archo = LatestArchoMonitorLog(saveData);
+        if (archo != null) list.Add((archo, "archomonitor"));
         var unity = UnityPlayerLog();
         if (File.Exists(unity)) list.Add((Path.GetFullPath(unity), "player"));
         return list;
