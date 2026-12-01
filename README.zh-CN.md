@@ -1,11 +1,13 @@
 # RimWorld MCP 工具集
 
+[English](README.md) | **中文**
+
 [![build](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/micvchan/rimworld-mcp?color=blue)](https://github.com/micvchan/rimworld-mcp/releases)
 [![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
 [![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
-[![AI](https://img.shields.io/badge/AI-assisted%20development-8A2BE2)](docs/ai-collaboration-zh.md)
+[![AI](https://img.shields.io/badge/AI--assisted%20development-8A2BE2)](docs/ai-collaboration-zh.md)
 
 三个独立的 [MCP](https://modelcontextprotocol.io) server，把 RimWorld 模组排障里最耗时间的四件事变成工具调用：**看日志、管清单、编译、查 API**。
 
@@ -14,8 +16,6 @@
 > 非官方项目，与 Ludeon Studios 无关。需要自备正版 RimWorld。
 
 > **由 AI 协同开发。** 这个项目的每一部分——三个 server、测试、文档，以及 issue 里的回复——都由人类维护者与 AI 助手共同完成。人类负责决策、验收标准和最终审核，AI 承担大部分代码与文字。[具体怎么分工，以及这对你提 issue 意味着什么 →](docs/ai-collaboration-zh.md)
-
-英文说明见 [README.md](README.md)。
 
 ## 三个 server
 

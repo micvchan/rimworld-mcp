@@ -1,11 +1,13 @@
 # RimWorld MCP Toolkit
 
+**English** | [中文说明](README.zh-CN.md)
+
 [![build](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/micvchan/rimworld-mcp?color=blue)](https://github.com/micvchan/rimworld-mcp/releases)
 [![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
 [![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
-[![AI](https://img.shields.io/badge/AI-assisted%20development-8A2BE2)](docs/ai-collaboration.md)
+[![AI](https://img.shields.io/badge/AI--assisted%20development-8A2BE2)](docs/ai-collaboration.md)
 
 Three standalone [MCP](https://modelcontextprotocol.io) servers that turn the slowest parts of RimWorld mod troubleshooting into tool calls: **read logs, audit loadouts, build mods, check APIs**.
 
