@@ -1,0 +1,58 @@
+name: Feature request
+description: A check the toolkit should be able to do but cannot
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The most useful requests describe a *situation you hit* and what you had to do by hand.
+        "Make it detect X" is much easier to build than "make it better".
+
+  - type: textarea
+    id: situation
+    attributes:
+      label: The situation
+      description: What were you doing, and at which step did the toolkit leave you on your own?
+      placeholder: |
+        I ported a 1.6 mod to 1.7 and the save loaded, but every pawn lost one hediff.
+        Nothing in the toolkit told me which Def went missing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: manual
+    attributes:
+      label: What you did by hand instead
+      description: The manual workaround. This is usually the spec for the feature.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server
+    attributes:
+      label: Where it belongs
+      options:
+        - rimworld-log
+        - rimworld-loadout
+        - rimworld-build
+        - a new server
+    validations:
+      required: true
+
+  - type: textarea
+    id: shape
+    attributes:
+      label: What the call should look like
+      description: Optional. A rough JSON sketch if you have one.
+      render: json
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: This is not something the toolkit already does under a different name
+          required: true

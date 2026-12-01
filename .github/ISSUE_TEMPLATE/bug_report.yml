@@ -1,0 +1,86 @@
+name: Bug report
+description: A tool returned the wrong answer, crashed, or could not find your install
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: run `config` on `rimworld-build` and paste the output below.
+        Most "it cannot find my mods" reports are a path problem, and `config` shows it immediately.
+
+  - type: dropdown
+    id: server
+    attributes:
+      label: Which server
+      options:
+        - rimworld-log
+        - rimworld-loadout
+        - rimworld-build
+        - more than one / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: tool
+    attributes:
+      label: Tool name
+      description: e.g. `log_summary`, `compat_pack`, `api_check`
+      placeholder: log_summary
+    validations:
+      required: true
+
+  - type: textarea
+    id: call
+    attributes:
+      label: The exact call
+      description: The JSON arguments you passed, with anything personal removed.
+      render: json
+      placeholder: |
+        { "version": "1.7", "kind": "rimdoctor" }
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened
+      description: The full response, or the exception. Do not trim the stack.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Output of `config`
+      description: Run `config` on `rimworld-build` and paste it here.
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: versions
+    attributes:
+      label: RimWorld version and .NET SDK
+      description: e.g. `1.7.5021 rev1365`, `8.0.425`
+      placeholder: 1.7.5021 rev1365 / 8.0.425
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for the same message
+          required: true
+        - label: I removed personal paths, save names and mod lists I do not want public
+          required: true

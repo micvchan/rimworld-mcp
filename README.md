@@ -1,5 +1,11 @@
 # RimWorld MCP Toolkit
 
+[![build](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/micvchan/rimworld-mcp?color=blue)](https://github.com/micvchan/rimworld-mcp/releases)
+[![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
+[![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
+[![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
+
 Three standalone [MCP](https://modelcontextprotocol.io) servers that turn the slowest parts of RimWorld mod troubleshooting into tool calls: **read logs, audit loadouts, build mods, check APIs**.
 
 Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 installed side by side, one broken type flooding the log with thousands of lines, and every config change costing a game launch to verify.

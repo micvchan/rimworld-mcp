@@ -1,5 +1,11 @@
 # RimWorld MCP 工具集
 
+[![build](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/micvchan/rimworld-mcp/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/micvchan/rimworld-mcp?color=blue)](https://github.com/micvchan/rimworld-mcp/releases)
+[![license](https://img.shields.io/github/license/micvchan/rimworld-mcp)](LICENSE)
+[![RimWorld](https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-informational)](https://rimworldgame.com)
+[![MCP](https://img.shields.io/badge/MCP-compatible-blueviolet)](https://modelcontextprotocol.io)
+
 三个独立的 [MCP](https://modelcontextprotocol.io) server，把 RimWorld 模组排障里最耗时间的四件事变成工具调用：**看日志、管清单、编译、查 API**。
 
 面向的场景很具体：几百个模组、1.6 与 1.7 双版本共存、一个报错在日志里刷上千行、改一次配置要启动游戏验证一次。
