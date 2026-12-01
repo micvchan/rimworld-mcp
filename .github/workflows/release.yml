@@ -39,6 +39,15 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
+      # The tag being released is the tree that gets built; its notes generator
+      # may predate the current one (v0.3.0 shipped before make-release-notes.ps1
+      # existed). Take the script from the default branch, point it at the tag's
+      # changelog with -Root, so the notes still describe the released version.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: tooling
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
@@ -97,7 +106,7 @@ jobs:
         run: |
           # Notes are generated from the two changelogs, not typed into the
           # release page. One place to edit, both languages on the download page.
-          ./make-release-notes.ps1 -Tag $env:TAG -OutFile release-notes.md
+          ./tooling/make-release-notes.ps1 -Tag $env:TAG -Root . -OutFile release-notes.md
           # The digest belongs on the page: without it a reader has no way to
           # tell whether the zip they hold is the one that was published.
           $asset = '${{ steps.pack.outputs.asset }}'
@@ -192,4 +201,5 @@ jobs:
             "",
             "两者不同只说明这次构建产物和当初发布时不一样（工具链漂移很正常）。要覆盖请重新运行并选 `mode=replace`。"
           ) >> $env:GITHUB_STEP_SUMMARY
+
 
