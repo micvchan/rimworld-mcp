@@ -40,7 +40,7 @@ public static class SecurityTools
                     .Take(300)
                     .Select(f => new { category = f.Category, level = f.Level, path = f.Path, bytes = f.Bytes, detail = f.Detail }),
                 moreFindings = Math.Max(0, report.Findings.Count - 300),
-                note = "这是清单不是判决。build-hook 表示 build_mod 会执行它（现在默认已不执行）；disguised 与 link 两类最值得先看。"
+                note = "这是清单不是判决。disguised（伪装扩展名或无扩展名 PE）与 link（符号链接、junction）最值得先看；executable 表示模组里带了 exe，正常模组极少需要；build-hook 是构建脚本，默认已不执行；stray-assembly 是 Assemblies 外的程序集，游戏不加载它。"
             }, J);
         }
         catch (Exception ex)
