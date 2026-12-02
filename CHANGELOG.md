@@ -20,6 +20,8 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-02
+
 ### Added — verified workshop fields, level/changelog page fallbacks, and an AV verdict cache
 
 - **Workshop API fields verified live.** Anonymous `GetPublishedFileDetails` returns title, creator, subscriptions, favorites, views, timestamps and tags; it does **not** return votes up/down or score, so those stay null. The existing `commentsOpen` fallback was confirmed against a real details page.
@@ -324,7 +326,8 @@ First public release. Three MCP servers, 20 tools.
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0

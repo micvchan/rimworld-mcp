@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-02
+
 ### 新增 — 实测工坊字段、等级/更新日志页面兜底、AV 判定本地缓存
 
 - **工坊 API 字段已联网实测。** 匿名 `GetPublishedFileDetails` 返回标题、作者、订阅、收藏、浏览量、时间戳和标签；**不**返回好评/差评与评分，这些字段留空。既有 `commentsOpen` 兜底已对着真实详情页确认命中。
@@ -277,7 +279,8 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.1.0...v0.2.0
