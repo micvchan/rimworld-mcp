@@ -55,8 +55,9 @@ public sealed class NoopAvVerdictSource : IAvVerdictSource
 
 /// <summary>
 /// 本地 Kaspersky（avp.com）只读扫描源。调用 SCAN 时固定用 /i0（只报告，不解毒、不删除），
-/// 避免我们触发杀软改动模组文件。退出码 0 = 未检出；-80 = 检出；其他退出码记为 unknown。
-/// 报告格式在消费版上没有官方文档，威胁名解析不出来时只附报告摘录，不编造名称。
+/// 避免我们触发杀软改动模组文件。判定以报告统计块 `Total detected` 为准：退出码在消费版上
+/// 不固定（实测检出时为 2，企业版文档为 -80），不能单看退出码。检出行格式：
+/// `时间<TAB>路径<TAB>detected<TAB>威胁名`，威胁名解析不出来时只附报告摘录，不编造。
 /// </summary>
 public sealed class KasperskyAvpSource : IAvVerdictSource
 {
@@ -137,21 +138,29 @@ public sealed class KasperskyAvpSource : IAvVerdictSource
 
             var report = ReadReport(reportPath);
             var detected = ParseDetected(report);
+            var threats = ParseThreats(report);
             verdict.DetectedCount = detected;
-            if (p.ExitCode == 0 && (detected is null || detected == 0))
-            {
-                verdict.State = "clean";
-            }
-            else if (detected is > 0)
+            verdict.Threats = threats;
+            if (detected is > 0)
             {
                 verdict.State = "detected";
-                verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+                if (threats.Count == 0)
+                {
+                    verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+                }
+            }
+            else if (p.ExitCode == 0)
+            {
+                verdict.State = "clean";
             }
             else
             {
                 verdict.State = "unknown";
                 verdict.UnavailableReason = $"scan_exit_{p.ExitCode}";
-                verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+                if (threats.Count == 0)
+                {
+                    verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+                }
             }
 
             return verdict;
@@ -212,6 +221,20 @@ public sealed class KasperskyAvpSource : IAvVerdictSource
     {
         var m = System.Text.RegularExpressions.Regex.Match(report, @"Total detected:\s*(\d+)");
         return m.Success ? int.Parse(m.Groups[1].Value) : null;
+    }
+
+    private static List<AvThreat> ParseThreats(string report)
+    {
+        var list = new List<AvThreat>();
+        var lineRx = new System.Text.RegularExpressions.Regex(
+            @"\tdetected\t([^\t\r\n]+)",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+        foreach (System.Text.RegularExpressions.Match m in lineRx.Matches(report))
+        {
+            var name = m.Groups[1].Value.Trim();
+            if (name.Length > 0) list.Add(new AvThreat { ThreatName = name });
+        }
+        return list;
     }
 
     private static string Quote(string path) => "\"" + path.Replace("\"", "\\\"") + "\"";

@@ -26,7 +26,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[Automated test loop](testing.md)** | starting the game, reading the log delta, `pass` / `warn` / `fail_fast` — and which part is still manual |
 | **[Runtime errata](runtime-errata.md)** | 628 mods on 1.7 measured twice: the Vulkan fallback ratchet, 244 load-time errors that are not crashes, and the patch target that silently does nothing |
 | **[Mod safety](mod-safety.md)** | packageId collisions that hide a stolen mod, and a fingerprint ledger that notices when a DLL changes |
-| **[Workshop enrichment](workshop-enrichment.md)** | optional online layer for author level, votes, comments and update history — design only, off by default |
+| **[Workshop enrichment](workshop-enrichment.md)** | optional online layer: Steam API votes/subscribers plus a local per-id cache; author level and update history still uncovered — off by default |
 | **[Security model](security.md)** | what these tools execute, what they never execute, and how to check a mod before you run it |
 | **[FAQ](faq.md)** | what it does not do, and why |
 

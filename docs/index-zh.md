@@ -26,7 +26,7 @@ title: RimWorld MCP 工具集
 | **[自动测试回路](testing-zh.md)** | 启动游戏、读日志增量、`pass` / `warn` / `fail_fast`，以及哪一段仍然要人来做 |
 | **[运行期错误台账](runtime-errata-zh.md)** | 628 个模组的 1.7 实测两轮：Vulkan 降级如何一级级锁死、244 条载入期 ERROR 为何不是崩溃、以及悄悄失效的补丁目标 |
 | **[模组安全](mod-safety-zh.md)** | 会藏住盗用模组的 packageId 撞车，以及能发现 DLL 变动的指纹台账 |
-| **[工坊元数据增强](workshop-enrichment-zh.md)** | 可选联网层：作者等级、点赞、评论、更新历史——仅设计稿，默认关闭 |
+| **[工坊元数据增强](workshop-enrichment-zh.md)** | 可选联网层：Steam API 点赞/订阅 + 按条目本地缓存；作者等级与更新历史仍未覆盖——默认关闭 |
 | **[安全模型](security-zh.md)** | 这些工具会执行什么、永远不执行什么、怎么在跑之前先看一个模组 |
 | **[FAQ](faq-zh.md)** | 它不做什么，以及为什么 |
 

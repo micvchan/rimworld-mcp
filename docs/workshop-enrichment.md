@@ -5,9 +5,9 @@ title: Workshop enrichment (online signals)
 
 **English** | [中文](workshop-enrichment-zh.md)
 
-## Status: design only, not built
+## Status: partial implementation
 
-The offline tools work with no network. This page describes the **optional** online layer that would fill the signals an offline scan cannot see. Nothing here is wired into a server yet, and the default stays offline.
+The offline tools work with no network. The optional online layer is partly wired: the Steam Web API source, a per-id local cache and an on-demand MCP tool are in; the default still stays offline.
 
 **Scope decision.** There is no shared report server and none is planned: nothing uploads, no community report store, no backend to maintain. Online reading only — data comes back to the local machine and stays in the local `_State` cache.
 
@@ -39,10 +39,10 @@ API fields are the primary source; HTML scraping fills only the fields the API l
 - **Abstraction.** An `IWorkshopSource` with one method: `Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)`.
 - **Record.** `WorkshopInfo` carries `title`, `ownerSteamId`, `subscriptions`, `votesUp`, `votesDown`, `score`, `views`, `timeCreated`, `timeUpdated`, `profileLevel`, `profileVisibility`, `changelogEntryCount`, `changelogDateCount`, `commentsOpen`, `publicWarnings[]`, `fetchedAt`, and `unavailableReason`.
 - **Sources.** `NoopWorkshopSource` returns empty and is the default when networking is disabled or unreachable. `SteamWebWorkshopSource` calls `GetPublishedFileDetails/v1` for the public fields listed below; it only runs when `RIMWORLD_WORKSHOP_ONLINE=1` is set, so the offline path is unchanged.
-- **Covered by the API today.** Title, owner SteamID, subscriptions, votes up/down, vote score, views, created/updated timestamps. Profile level/visibility, per-entry changelog dates and comment state are not in this endpoint and stay null until a page fallback is added.
-- **Two entry points, one enricher.** The same source feeds both an on-demand MCP read tool (`workshop_info`) and a batch step alongside `ModHealthScan.ps1`; the user picks which to use.
+- **Covered by the API today.** Title, owner SteamID, subscriptions, votes up/down, vote score, views, created/updated timestamps. The page fallback currently fills only comment state (`commentsOpen`); author level/visibility and per-entry changelog dates still stay null.
+- **Two entry points, one enricher.** The same source feeds both an on-demand MCP read tool (`workshop_info`) and a batch step alongside `ModHealthScan.ps1`; the user picks which to use. The batch scanner reads the local workshop cache only — it does not make network calls itself.
 - **Optional key.** A Steam Web API key, if used, is self-applied per user and stored in local config only; there is no central key store. No key falls back to anonymous public reads.
-- **Cache (planned, not wired yet).** Per-id JSON under `_State/workshop/<id>.json`, with a TTL. A cache hit never re-hits the network.
+- **Cache (wired).** Per-id JSON under `_State/workshop/<id>.json`, 24 h TTL, stale-while-revalidate: on a fetch failure an older cached entry is returned marked `stale_revalidate_failed`; transient failures are not written back to the cache.
 - **Isolation.** A fetch or parse error fills `unavailableReason` and leaves the other fields null. The enricher must never throw out to the caller or block an offline scan.
 
 ## How it merges with local evidence
@@ -54,7 +54,7 @@ API fields are the primary source; HTML scraping fills only the fields the API l
 
 ## Related offline signal: declared purpose vs capabilities
 
-An offline scanner can compare what a mod claims to be (name, description, tags) against the capabilities its files actually exercise (network download, process launch, file deletion, registry access, runtime assembly load). A translation or texture pack that does something outside that scope is a mismatch signal; framework and compatibility mods legitimately do more, so this adds weight rather than setting a verdict on its own. This is a static check of declared scope, not a look at what a payload does after it loads.
+The offline scanner compares what a mod claims to be (name, packageId) against the capabilities its files actually exercise (network download, process launch, file deletion, registry access, runtime assembly load). A translation or texture pack that does something outside that scope is a `越界` (out-of-scope) weak signal; framework and compatibility mods legitimately do more, so this adds weight rather than setting a verdict on its own. This is a static check of declared scope, not a look at what a payload does after it loads. Purpose is classified from the name/packageId only — description words like "translation cleanup" do not make a utility mod a translation pack.
 
 ## Rate limits and rules
 
@@ -65,7 +65,7 @@ An offline scanner can compare what a mod claims to be (name, description, tags)
 
 ## Open questions for the maintainer
 
-1. Cache TTL and stale-while-revalidate policy. The other design choices above are settled.
+1. Cache TTL and stale-while-revalidate policy — settled: 24 h TTL, stale served on revalidate failure. The remaining uncovered fields (author level/visibility, changelog entry vs date counts) need a real page sample before a fallback can be written honestly.
 
 ## What stays out of scope
 

@@ -5,7 +5,7 @@ title: 工坊元数据增强（联网信号）
 
 [English](workshop-enrichment.md) | **中文**
 
-离线工具在没有网络时也能工作。本页描述一个**可选**的联网层，用来补齐离线扫描看不到的信号。目前还没有任何代码接入，默认仍然保持离线。
+离线工具在没有网络时也能工作。这个**可选**联网层已接入一部分：Steam Web API 数据源、按条目本地缓存和一个按需 MCP 工具已落地；默认仍然保持离线。
 
 **范围决定。** 不做共享报告服务器，也不规划：不上传任何内容，不建社区报告库，不维护后端。只做联网读取——数据回到本机后留在本地 `_State` 缓存里。
 
@@ -37,10 +37,10 @@ API 字段作为主源；HTML 抓取只补 API 拿不到的字段，因此页面
 - **抽象层。** `IWorkshopSource`，单一方法：`Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)`。
 - **数据结构。** `WorkshopInfo` 携带 `title`、`ownerSteamId`、`subscriptions`、`votesUp`、`votesDown`、`score`、`views`、`timeCreated`、`timeUpdated`、`profileLevel`、`profileVisibility`、`changelogEntryCount`、`changelogDateCount`、`commentsOpen`、`publicWarnings[]`、`fetchedAt`、`unavailableReason`。
 - **实现。** `NoopWorkshopSource` 返回空结果；联网关闭或不可达时作为默认。`SteamWebWorkshopSource` 对接 `GetPublishedFileDetails/v1` 取下面这些公开字段；只有设了 `RIMWORLD_WORKSHOP_ONLINE=1` 才会联网，离线路径不变。
-- **这个接口目前能取到。** 标题、作者 SteamID、订阅数、好评/差评、评分、浏览量、创建/更新时间。作者等级/资料隐私、逐条更新日志日期、评论开关不在这个接口里，留空，等后续页面兜底。
-- **两个入口，同一个增强器。** 同一数据源同时喂给一个按需调用的 MCP 只读工具（`workshop_info`，查单个模组）和一个跟 `ModHealthScan.ps1` 一起跑的批量步骤（把本地清单查进报告）；用户自己选用哪个。
+- **这个接口目前能取到。** 标题、作者 SteamID、订阅数、好评/差评、评分、浏览量、创建/更新时间。页面兜底目前只补评论开关（`commentsOpen`）；作者等级/资料隐私、逐条更新日志日期仍留空。
+- **两个入口，同一个增强器。** 同一数据源同时喂给一个按需调用的 MCP 只读工具（`workshop_info`，查单个模组）和一个跟 `ModHealthScan.ps1` 一起跑的批量步骤（把本地清单查进报告）；用户自己选用哪个。批量脚本本身不联网，只读本地工坊缓存。
 - **可选 key。** Steam Web API key 如果使用，由每位用户自行申请、只存在本地配置里，没有中心密钥库；不填 key 就退回匿名公开读取。
-- **缓存（规划中，尚未接）。** 按条目存 JSON 到 `_State/workshop/<id>.json`，设 TTL。命中缓存就不再联网。
+- **缓存（已接）。** 按条目存 JSON 到 `_State/workshop/<id>.json`，TTL 24 小时，过期先回旧值（stale-while-revalidate）：刷新失败时返回旧缓存并标 `stale_revalidate_failed`；临时失败不回写缓存。
 - **隔离。** 抓取或解析出错时填写 `unavailableReason`，其余字段留空。增强器不得向外抛异常，也不得阻塞离线扫描。
 
 ## 与本地证据如何合并
@@ -52,7 +52,7 @@ API 字段作为主源；HTML 抓取只补 API 拿不到的字段，因此页面
 
 ## 相关离线信号：声明用途 vs 实际能力
 
-离线扫描器可以比对一个模组声称做什么（名称、描述、标签）和它的文件实际具备什么能力（联网下载、启动进程、删文件、改注册表、运行期加载程序集）。翻译包或贴图包做了用途之外的事，就是越界信号；框架和兼容模组多做几件事是正常的，所以这条只加权、不单独定结论。这是对声明范围的静态检查，不是看载荷加载之后做了什么。
+离线扫描器比对一个模组声称做什么（名称、包名）和它的文件实际具备什么能力（联网下载、启动进程、删文件、改注册表、运行期加载程序集）。翻译包或贴图包做了用途之外的事，就是「越界」弱线索；框架和兼容模组多做几件事是正常的，所以这条只加权、不单独定结论。这是对声明范围的静态检查，不是看载荷加载之后做了什么。用途只按名称/包名判定——描述里出现 "translation cleanup" 这类词，不代表工具模组是翻译包。
 
 ## 限流与规矩
 
@@ -63,7 +63,7 @@ API 字段作为主源；HTML 抓取只补 API 拿不到的字段，因此页面
 
 ## 留给维护者的待决问题
 
-1. 缓存 TTL 与“过期前先用旧值”的策略。上面其余设计选择都已定稿。
+1. 缓存 TTL 与「过期前先用旧值」策略——已定稿：TTL 24 小时，刷新失败时回旧值。剩下未覆盖的字段（作者等级/隐私、更新日志条数与日期数）需要先拿到真实页面样本，才能如实写兜底。
 
 ## 明确不做的范围
 

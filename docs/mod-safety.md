@@ -72,12 +72,13 @@ The red flags community threads list, mapped to what this toolkit covers today:
 | --- | --- | --- | --- |
 | 1 | AI cover / textures / text; mods share a naming template | Scanner does name-template clustering, duplicate-description and placeholder checks; AI-generated images themselves cannot be judged offline | Partial |
 | 2 | Private profile, low Steam level | Not built; [design only](workshop-enrichment.md) — author profile level and visibility from the workshop page | No |
-| 3 | Few subscriptions with suspiciously low or high ratings (bought votes), comments closed | Not built; [design only](workshop-enrichment.md) — subscribers, vote ratio, comment flag from workshop data | No |
+| 3 | Few subscriptions with suspiciously low or high ratings (bought votes), comments closed | Subscribers and vote ratio from the Steam API; comment flag via best-effort page fallback; [design notes](workshop-enrichment.md) | No |
 | 4 | One changelog entry but two update dates | Not built; [design only](workshop-enrichment.md) — changelog entries versus distinct update dates | No |
 | 5 | Copy-paste impersonator of a popular mod | `check_shadow` (packageId collision + workshop id vs folder mismatch) plus scanner same-name / near-name comparison | Yes |
 | 6 | Latent payload: clean at first, poisoned in a later update | `check_fingerprint` compares assembly and resource hashes against the validated baseline | Yes |
 | 7 | Report a popular mod off, then re-upload under the same name | Same as #5: packageId shadowing + name collision | Yes |
 | 8 | Local AV flags a file | `av_check` calls the locally installed AV CLI (Kaspersky avp.com) read-only; opt-in via `RIMWORLD_AV_CHECK=1`; an engine hit is a lead only | Local, opt-in |
+| 9 | Translation/texture pack acting outside its stated scope | Offline `越界` check: name/packageId versus exercised capabilities; framework/compat mods are exempt; weak weight only | Yes |
 
 For a well-known author whose account was hijacked to upload stolen work: locally we can only see whether the packageId author segment and name line up; **account identity cannot be verified offline** — same online limitation as #2.
 

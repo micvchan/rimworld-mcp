@@ -49,7 +49,7 @@ public interface IWorkshopSource
 
 /// <summary>
 /// 默认兜底实现：不联网，返回空信息并标 noop_source。
-/// 联网关闭、不可达或尚未接真实抓取时用它，保证离线扫描路径不受影响。
+/// 联网关闭或不可达时用它，保证离线扫描路径不受影响。
 /// </summary>
 public sealed class NoopWorkshopSource : IWorkshopSource
 {
@@ -59,4 +59,87 @@ public sealed class NoopWorkshopSource : IWorkshopSource
             UnavailableReason = "noop_source",
             FetchedAt = DateTimeOffset.UtcNow
         });
+}
+
+/// <summary>
+/// 按条目本地缓存装饰器：把真实源的结果写进 &lt;root&gt;\_State\workshop\&lt;id&gt;.json，
+/// TTL 24 小时；过期时先回旧值（stale-while-revalidate），下次调用再刷新。
+/// 只存本机，不上传任何内容；抓取失败的临时结果不写缓存。
+/// </summary>
+public sealed class CachedWorkshopSource : IWorkshopSource
+{
+    private const int CacheTtlHours = 24;
+    private readonly IWorkshopSource _inner;
+
+    public CachedWorkshopSource(IWorkshopSource inner) => _inner = inner;
+
+    public async Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)
+    {
+        var path = CachePath(publishedFileId);
+        var cached = ReadCache(path);
+
+        if (cached is { } c && c.info is { } fresh && IsFresh(c.cachedAt))
+            return fresh;
+
+        var fetched = await _inner.GetAsync(publishedFileId, ct).ConfigureAwait(false);
+
+        if (fetched is { UnavailableReason: null })
+        {
+            WriteCache(path, fetched);
+            return fetched;
+        }
+
+        // 刷新失败：有旧值就回旧值（标 stale），没有就透传空结果。
+        if (cached is { } sc && sc.info is { } stale)
+        {
+            stale.UnavailableReason = "stale_revalidate_failed";
+            return stale;
+        }
+        return fetched;
+    }
+
+    private static bool IsFresh(DateTimeOffset cachedAt) =>
+        DateTimeOffset.UtcNow - cachedAt <= TimeSpan.FromHours(CacheTtlHours);
+
+    private static string CachePath(string publishedFileId)
+    {
+        var root = SafeRoot();
+        var dir = Path.Combine(root, "_State", "workshop");
+        Directory.CreateDirectory(dir);
+        var id = string.Concat((publishedFileId ?? "").Where(char.IsAsciiDigit));
+        if (id.Length == 0) id = "unknown";
+        return Path.Combine(dir, $"{id}.json");
+    }
+
+    private static string SafeRoot()
+    {
+        try { return RimWorldPaths.Root; }
+        catch { return Path.Combine(Path.GetTempPath(), "rimworld-workshop-cache"); }
+    }
+
+    private static (DateTimeOffset cachedAt, WorkshopInfo? info)? ReadCache(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            if (!doc.RootElement.TryGetProperty("cachedAt", out var at)) return null;
+            var cachedAt = at.GetDateTimeOffset();
+            WorkshopInfo? info = null;
+            if (doc.RootElement.TryGetProperty("info", out var el) && el.ValueKind == System.Text.Json.JsonValueKind.Object)
+                info = System.Text.Json.JsonSerializer.Deserialize<WorkshopInfo>(el.GetRawText());
+            return (cachedAt, info);
+        }
+        catch { return null; }
+    }
+
+    private static void WriteCache(string path, WorkshopInfo info)
+    {
+        try
+        {
+            var entry = new { cachedAt = DateTimeOffset.UtcNow, info };
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(entry));
+        }
+        catch { /* 缓存写失败不影响主流程 */ }
+    }
 }
