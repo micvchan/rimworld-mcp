@@ -21,8 +21,10 @@ public static class Program
         6. save_baseline：更新已知可玩基线，并同时刷新内容指纹台账。必须同时传 confirm=true 与 saveVerified=true（项目规矩：存档确认能载入才更新基线），否则直接拒绝。
         7. check_shadow：查 packageId 顶替。列所有共用同一 packageId 的副本——包含没启用的那份，因为游戏按 packageId 找模组、按目录顺序取第一个，未启用的副本也可能顶掉你要的那份。旁证：工坊 publishedFileId 与目录号是否一致（转载改包的痕迹）、工坊副本与本地副本是否并存、packageId 形状是否异常。
         8. check_fingerprint：拿当前 DLL 和验证过的状态比。报 changed（同目录内容变了）/ shadow（同 id 冒出第二份）/ repackaged（目录被整包换名）/ gone。常态只做文件枚举，便宜的签名变了才算哈希。
-        9. interop_status：看与其他 RimWorld MCP 的能力分工（十项能力各归谁、哪些工具已让位）。
-        10. set_interop：登记/撤销「哪个工具让位给哪个 MCP」，写 _State\\mcp-interop.json，必须 confirm=true。
+        9. workshop_info：按工坊 publishedFileId 取公开元数据（订阅、好评比、浏览量、创建/更新时间等）。默认离线返回 noop_source；设 RIMWORLD_WORKSHOP_ONLINE=1 才联网。联网数据只是线索，不能单独定高危。
+        10. av_check：对单个文件调用本机已装的杀软（Kaspersky avp.com）做只读扫描，/i0 只报告不解毒不删除。默认 noop_source；设 RIMWORLD_AV_CHECK=1 才调用。引擎检出只是弱线索，不能单独定高危。
+        11. interop_status：看与其他 RimWorld MCP 的能力分工（十项能力各归谁、哪些工具已让位）。
+        12. set_interop：登记/撤销「哪个工具让位给哪个 MCP」，写 _State\\mcp-interop.json，必须 confirm=true。
 
         典型流程：
         - 新增模组后：list_mods 确认被识别、packageId 没重复 → check_load_order 看有没有硬错误 → sort_plan 看会搬什么 → sort_apply(confirm=true) → 启动游戏 → check_save 确认存档可载入 → save_baseline(confirm=true, saveVerified=true)。

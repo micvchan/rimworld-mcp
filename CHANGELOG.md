@@ -24,7 +24,27 @@ Nothing is published until there is a build worth someone's download, and the de
 
 `docs/mod-safety.md` / `docs/mod-safety-zh.md` now map the red flags community threads list to the tools that cover them, and mark which need online workshop data. The offline `ModHealthScan.ps1` batch report gains weak naming and text signals: same name under a different packageId, near-identical names, a shared name prefix template, short or duplicated descriptions, placeholder/TODO wording, and a missing author. These add weight only and never set a high level on their own.
 
-Recorded known gap: the `check_fingerprint` ledger tracks DLLs only; tampering with resource files (XML, textures, configs) after the baseline is not yet detected. Workshop-side signals — subscribers, vote ratio, comment flag, author level/privacy, update history, AI-generated covers — stay out of the offline tool by design.
+The `check_fingerprint` ledger now covers resource files alongside assemblies: XML, textures, audio and configs are measured and hashed the same way, so a payload dropped into a non-DLL file after the baseline is reported too. The ledger schema bumps to 2; an older schema-1 ledger is treated as absent and reseeded. Workshop-side signals — subscribers, vote ratio, comment flag, author level/privacy, update history, AI-generated covers — stay out of the offline tool by design.
+
+### Added — design sketch for the optional online workshop layer
+
+`docs/workshop-enrichment.md` / `docs/workshop-enrichment-zh.md` map red flags #2–#4 (author level/privacy, subscribers and vote ratio, comments closed, changelog-vs-dates) to their possible public sources, and sketch the provider abstraction, per-id cache, failure isolation and merge rules. This is documentation only: no network code is wired in, the offline default is unchanged, and any future online evidence would land in a separate bucket that can corroborate local evidence but never set a high verdict on its own.
+
+Settled choices: the documented Web API is the primary source, HTML scraping fills only the fields it leaves out; the same enricher feeds both an on-demand MCP read tool and a batch step; an optional Steam key is self-applied per user and kept in local config only. There is deliberately no shared report server and nothing uploads. A planned offline signal compares a mod's declared purpose against the capabilities its files exercise (translation/texture packs acting outside that scope are a mismatch lead). The only open item left on the page is the cache TTL / stale-while-revalidate policy. AI-generated covers or text are not judged by the scanner; on demand any capable vision/text AI can flag them as a weak lead, with no product endorsement.
+
+### Added — workshop source skeleton and a beginner guide
+
+`src/RimworldLoadoutMCP/Services/WorkshopSource.cs` lands the `IWorkshopSource` abstraction and the `NoopWorkshopSource` default: the record carries title, owner, subscriptions, votes, score, views, timestamps, profile level/visibility, changelog counts, comment state, public warnings, fetch time and unavailable reason. No network call is made yet; the Noop source returns an empty info marked `noop_source`, so the offline scan path is unaffected. The three servers still build clean at 0 warnings / 0 errors.
+
+`docs/beginner-guide.md` / `docs/beginner-guide-zh.md` are a non-developer walkthrough: prerequisites, letting the AI client build and wire the servers, the manual short route, and the first checks to run. Both are linked from the index and the wiki sidebar; `getting-started` points new readers there first.
+
+### Added — first live workshop source behind an opt-in switch
+
+`src/RimworldLoadoutMCP/Services/SteamWebWorkshopSource.cs` calls `ISteamRemoteStorage/GetPublishedFileDetails/v1` for the public fields: title, owner SteamID, subscriptions, votes up/down, score, views, created/updated timestamps. It only runs when `RIMWORLD_WORKSHOP_ONLINE=1` is set; the default stays the `NoopWorkshopSource`, so the offline scan path is unchanged. A read-only `workshop_info` MCP tool surfaces the result; online data is a lead only and never sets a high verdict on its own. Profile level/privacy, per-entry changelog dates and comment state are not in this endpoint and stay null; the per-id cache and page fallback are still planned. Request body sends `itemcount=1` and `publishedfileids[0]=<id>`. Builds remain 0 warnings / 0 errors.
+
+### Added — optional local AV verdict source and exclusion guidance
+
+`src/RimworldLoadoutMCP/Services/AvVerdictSource.cs` lands `IAvVerdictSource` and `NoopAvVerdictSource`, plus a `KasperskyAvpSource` that calls the local `avp.com SCAN` CLI with `/i0` (report only — no disinfection, no deletion). A read-only `av_check` MCP tool surfaces the verdict; it stays off behind `RIMWORLD_AV_CHECK=1`, defaulting to `noop_source`. Engine hits land in their own evidence bucket and cannot set a high verdict on their own; there is no bulk scan over the modlist and no reading of past on-access history or KSN reputation. Report parsing is defensive: when the threat name cannot be decoded, the excerpt is kept only. On this machine Kaspersky 21.26 exposes `avp.com`; the clean path was verified live (exit 0, report statistics `Total detected: 0` parses), while a real detection's threat-name layout still needs a live sample. Docs: `mod-safety` bilingual gains the optional local-AV subsection and matrix row #8; `troubleshooting` bilingual gains the "blocked by security software" section — which our-own-artifact dirs to trust, and the warning not to exclude the mod folders themselves. Builds remain 0 warnings / 0 errors.
 
 ### Added — runtime errata from two acceptance runs on 628 mods
 

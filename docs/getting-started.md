@@ -7,6 +7,8 @@ title: Getting started
 
 # Getting started
 
+> New here, or not a developer? Start with the [Beginner guide](beginner-guide.md): prerequisites, letting the AI set up the servers, and what to run first.
+
 ## 1. Check the directory layout
 
 The tools assume your install looks like this:

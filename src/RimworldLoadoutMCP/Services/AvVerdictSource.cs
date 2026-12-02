@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace RimworldLoadoutServer.Services;
+
+/// <summary>
+/// 本地杀软在单个文件上的一条检出记录。引擎检出是弱线索：只留存威胁名（能解析到时）
+/// 和报告摘录，不核实、不定罪。解析不出威胁名时留空，不编造。
+/// </summary>
+public sealed class AvThreat
+{
+    public string ThreatName { get; set; } = "";
+    public string? ReportExcerpt { get; set; }
+}
+
+/// <summary>
+/// 本地杀软对单个文件的判定快照。对应 mod-safety 文档里的「本地杀软判定（可选）」。
+/// 字段拿不到时留空；判定只进独立证据桶，永远不能单独把模组定成高危。
+/// </summary>
+public sealed class AvVerdict
+{
+    public string? Vendor { get; set; }
+    public string? ProductVersion { get; set; }
+    public string? FilePath { get; set; }
+    /// <summary>clean / detected / unknown。</summary>
+    public string? State { get; set; }
+    public int? ExitCode { get; set; }
+    public int? DetectedCount { get; set; }
+    public List<AvThreat> Threats { get; set; } = new();
+    public DateTimeOffset? ScannedAt { get; set; }
+    public string? UnavailableReason { get; set; }
+}
+
+/// <summary>本地杀软判定数据源抽象。现阶段只有接口与 Noop 兜底，不调用任何外部程序。</summary>
+public interface IAvVerdictSource
+{
+    /// <summary>对单个文件取一次本地杀软判定；扫描或解析失败时填 UnavailableReason。</summary>
+    Task<AvVerdict?> CheckAsync(string filePath, CancellationToken ct);
+}
+
+/// <summary>
+/// 默认兜底实现：不调用杀软，返回空判定并标 noop_source。
+/// 未开启开关、本机没装杀软或 CLI 不可用时用它，保证离线扫描路径不受影响。
+/// </summary>
+public sealed class NoopAvVerdictSource : IAvVerdictSource
+{
+    public Task<AvVerdict?> CheckAsync(string filePath, CancellationToken ct) =>
+        Task.FromResult<AvVerdict?>(new AvVerdict
+        {
+            FilePath = filePath,
+            UnavailableReason = "noop_source",
+            ScannedAt = DateTimeOffset.UtcNow
+        });
+}
+
+/// <summary>
+/// 本地 Kaspersky（avp.com）只读扫描源。调用 SCAN 时固定用 /i0（只报告，不解毒、不删除），
+/// 避免我们触发杀软改动模组文件。退出码 0 = 未检出；-80 = 检出；其他退出码记为 unknown。
+/// 报告格式在消费版上没有官方文档，威胁名解析不出来时只附报告摘录，不编造名称。
+/// </summary>
+public sealed class KasperskyAvpSource : IAvVerdictSource
+{
+    private const int TimeoutMs = 120_000;
+
+    public async Task<AvVerdict?> CheckAsync(string filePath, CancellationToken ct)
+    {
+        var verdict = new AvVerdict
+        {
+            Vendor = "Kaspersky",
+            FilePath = filePath,
+            ScannedAt = DateTimeOffset.UtcNow
+        };
+
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            verdict.UnavailableReason = "missing_file_path";
+            return verdict;
+        }
+        if (!File.Exists(filePath))
+        {
+            verdict.UnavailableReason = "file_not_found";
+            return verdict;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            verdict.UnavailableReason = "non_windows";
+            return verdict;
+        }
+
+        var cli = ResolveCli();
+        if (cli is null)
+        {
+            verdict.UnavailableReason = "cli_not_found";
+            return verdict;
+        }
+
+        var reportPath = Path.Combine(Path.GetTempPath(), $"rimworld-avp-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = cli,
+                Arguments = $"SCAN {Quote(filePath)} /i0 /R:{Quote(reportPath)}",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var p = new Process { StartInfo = psi };
+            var stdout = new StringBuilder();
+            var stderr = new StringBuilder();
+            p.OutputDataReceived += (_, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
+            p.ErrorDataReceived += (_, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
+
+            if (!p.Start())
+            {
+                verdict.UnavailableReason = "process_start_failed";
+                return verdict;
+            }
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+
+            using (ct.Register(() => { try { p.Kill(true); } catch { } }))
+            {
+                if (!p.WaitForExit(TimeoutMs))
+                {
+                    try { p.Kill(true); } catch { }
+                    verdict.UnavailableReason = "scan_timeout";
+                    return verdict;
+                }
+                p.WaitForExit();
+            }
+
+            verdict.ExitCode = p.ExitCode;
+            verdict.ProductVersion = SafeVersion(cli);
+
+            var report = ReadReport(reportPath);
+            var detected = ParseDetected(report);
+            verdict.DetectedCount = detected;
+            if (p.ExitCode == 0 && (detected is null || detected == 0))
+            {
+                verdict.State = "clean";
+            }
+            else if (detected is > 0)
+            {
+                verdict.State = "detected";
+                verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+            }
+            else
+            {
+                verdict.State = "unknown";
+                verdict.UnavailableReason = $"scan_exit_{p.ExitCode}";
+                verdict.Threats.Add(new AvThreat { ReportExcerpt = report });
+            }
+
+            return verdict;
+        }
+        catch (OperationCanceledException)
+        {
+            verdict.UnavailableReason = "canceled";
+            return verdict;
+        }
+        catch (Exception e)
+        {
+            verdict.UnavailableReason = e.GetType().Name;
+            return verdict;
+        }
+        finally
+        {
+            try { if (File.Exists(reportPath)) File.Delete(reportPath); } catch { }
+        }
+    }
+
+    private static string? ResolveCli()
+    {
+        var env = Environment.GetEnvironmentVariable("RIMWORLD_AVP_CLI");
+        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
+
+        var roots = new[]
+        {
+            @"C:\Program Files (x86)\Kaspersky Lab",
+            @"C:\Program Files\Kaspersky Lab"
+        };
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            var hit = Directory.EnumerateFiles(root, "avp.com", SearchOption.AllDirectories).FirstOrDefault();
+            if (hit is not null) return hit;
+        }
+        return null;
+    }
+
+    private static string? SafeVersion(string cli)
+    {
+        try { return FileVersionInfo.GetVersionInfo(cli).ProductVersion; }
+        catch { return null; }
+    }
+
+    private static string ReadReport(string reportPath)
+    {
+        try
+        {
+            if (!File.Exists(reportPath)) return "";
+            var text = File.ReadAllText(reportPath, Encoding.UTF8);
+            return text.Length <= 2000 ? text : text[..2000];
+        }
+        catch { return ""; }
+    }
+
+    private static int? ParseDetected(string report)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(report, @"Total detected:\s*(\d+)");
+        return m.Success ? int.Parse(m.Groups[1].Value) : null;
+    }
+
+    private static string Quote(string path) => "\"" + path.Replace("\"", "\\\"") + "\"";
+}
+
+/// <summary>
+/// 数据源选择：默认走 Noop 离线兜底；只有把环境变量 RIMWORLD_AV_CHECK
+/// 设为 1（或 true）才切到本地杀软扫描源。离线扫描路径不受影响。
+/// </summary>
+public static class AvVerdictSourceFactory
+{
+    public static IAvVerdictSource Default
+    {
+        get
+        {
+            var v = Environment.GetEnvironmentVariable("RIMWORLD_AV_CHECK");
+            var enabled = string.Equals(v, "1", StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+            return enabled ? new KasperskyAvpSource() : new NoopAvVerdictSource();
+        }
+    }
+}

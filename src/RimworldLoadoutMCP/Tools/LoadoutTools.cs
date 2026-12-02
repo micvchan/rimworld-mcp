@@ -380,7 +380,7 @@ internal static class LoadoutTools
             {
                 var ledger = ModGuard.Capture(cat);
                 ModGuard.SaveLedger(r, version, ledger);
-                fingerprint = $"已记录 {ledger.Entries.Count} 个启用模组的内容指纹（{ledger.Entries.Sum(e => e.DllCount)} 个 DLL）";
+                fingerprint = $"已记录 {ledger.Entries.Count} 个启用模组的内容指纹（{ledger.Entries.Sum(e => e.DllCount)} 个程序集，{ledger.Entries.Sum(e => e.ResCount)} 个资源文件）";
             }
             catch (Exception ex)
             {
@@ -458,7 +458,7 @@ internal static class LoadoutTools
     }
 
     [McpServerTool(Name = "check_fingerprint", ReadOnly = true, Idempotent = true),
-     Description("拿当前模组内容和「上次验证过的样子」比对：清单里的模组 DLL 是否被换过、同一个 packageId 是否冒出了新副本、有没有目录被整包换成另一个 packageId。常态只做文件枚举（便宜），只有数量/字节/时间戳变了才算哈希定案。台账由 save_baseline 生成；还没台账时可用 seed=true 先拍一张当前快照作为起点。只读，不改 ModsConfig。")]
+     Description("拿当前模组内容和「上次验证过的样子」比对：清单里的模组程序集（DLL/.rimunity）与资源文件（XML/贴图/音频/配置）是否被换过、同一个 packageId 是否冒出了新副本、有没有目录被整包换成另一个 packageId。常态只做文件枚举（便宜），只有数量/字节/时间戳变了才算哈希定案。台账由 save_baseline 生成；还没台账时可用 seed=true 先拍一张当前快照作为起点。只读，不改 ModsConfig。")]
     public static string CheckFingerprint(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("还没有台账时，传 true 用当前状态建立起点快照（纯观测，不改任何配置）")] bool seed = false,
@@ -489,6 +489,8 @@ internal static class LoadoutTools
                 entries = fresh.Entries.Count,
                 dlls = fresh.Entries.Sum(e => e.DllCount),
                 bytes = fresh.Entries.Sum(e => e.DllBytes),
+                resources = fresh.Entries.Sum(e => e.ResCount),
+                resourceBytes = fresh.Entries.Sum(e => e.ResBytes),
                 ledgerPath = ModGuard.LedgerPath(r, version),
                 note = "起点快照只代表「现在长这样」，不代表「这样是干净的」。要判定干净，得先跑 scan_mod。"
             });
@@ -522,11 +524,30 @@ internal static class LoadoutTools
             verdict = diff.Count("shadow") > 0 || diff.Count("repackaged") > 0
                 ? "有 packageId 层面的异常（新副本或被整包换名），先查清楚再启动游戏"
                 : diff.Count("changed") > 0
-                    ? "有模组 DLL 内容变了。如果这些模组你刚更新过就正常；否则先用 scan_mod 看一遍"
+                    ? "有模组内容（程序集/资源）变了。如果这些模组你刚更新过就正常；否则先用 scan_mod 看一遍"
                     : "与台账一致"
         });
     }
 
+    [McpServerTool(Name = "workshop_info", ReadOnly = true, Idempotent = true),
+     Description("按工坊 publishedFileId 取公开元数据：标题、作者 SteamID、订阅数、好评/差评、评分、浏览量、创建/更新时间。默认离线返回 noop_source；把 RIMWORLD_WORKSHOP_ONLINE 设为 1 才联网。联网数据只作线索，不能单独定高危。")]
+    public static string WorkshopInfo(
+        [Description("工坊 publishedFileId（About.xml 里的 publishedFileId）")] string publishedFileId)
+    {
+        var source = WorkshopSourceFactory.Default;
+        var info = source.GetAsync(publishedFileId, CancellationToken.None).GetAwaiter().GetResult();
+        return Json(new { publishedFileId, info });
+    }
+
+    [McpServerTool(Name = "av_check", ReadOnly = true, Idempotent = true),
+     Description("调用本机已装的杀软（Kaspersky avp.com）对单个文件做一次只读扫描：固定 /i0 只报告，不解毒、不删除。默认返回 noop_source；把 RIMWORLD_AV_CHECK 设为 1 才调用。引擎检出只是弱线索，不能单独定高危；解析不出威胁名时只附报告摘录。")]
+    public static string AvCheck(
+        [Description("要检查的文件完整路径（通常是模组目录下的 DLL / exe）")] string filePath)
+    {
+        var source = AvVerdictSourceFactory.Default;
+        var verdict = source.CheckAsync(filePath, CancellationToken.None).GetAwaiter().GetResult();
+        return Json(new { filePath, verdict });
+    }
 
     [McpServerTool(Name = "compat_plan", ReadOnly = true, Idempotent = true),
      Description("升级体检：把当前模组列表按「从旧版本升到目标版本（默认 1.7）」的可行性分级。数据取自 catalog 元数据 + _State\\build\\audit_<ver>.csv 的 DLL 审计结果。分级：ready 已支持 / dll_clean 可直接升 / xml_versioned 补 LoadFolders / xml_only 纯 XML / dll_risky 签名漂移要实测 / dll_broken 硬缺失升不了。只读，不改任何文件。")]

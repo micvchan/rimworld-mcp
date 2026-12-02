@@ -16,6 +16,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | | |
 | --- | --- |
 | **[Install and connect](getting-started.md)** | build, wire into your MCP client, verify paths with `config` |
+| **[Beginner guide](beginner-guide.md)** | non-developer walkthrough: prerequisites, let the AI set it up, what to run first |
 | **[Troubleshooting](troubleshooting.md)** | it cannot find my install, nothing is attributed, the save broke |
 | **[Cookbook](cookbook.md)** | real tasks, the exact calls, what the output means |
 | **[Compatibility layer](compatibility-layer.md)** | how 1.6 mods run on 1.7 and old saves keep loading |
@@ -25,6 +26,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[Automated test loop](testing.md)** | starting the game, reading the log delta, `pass` / `warn` / `fail_fast` — and which part is still manual |
 | **[Runtime errata](runtime-errata.md)** | 628 mods on 1.7 measured twice: the Vulkan fallback ratchet, 244 load-time errors that are not crashes, and the patch target that silently does nothing |
 | **[Mod safety](mod-safety.md)** | packageId collisions that hide a stolen mod, and a fingerprint ledger that notices when a DLL changes |
+| **[Workshop enrichment](workshop-enrichment.md)** | optional online layer for author level, votes, comments and update history — design only, off by default |
 | **[Security model](security.md)** | what these tools execute, what they never execute, and how to check a mod before you run it |
 | **[FAQ](faq.md)** | what it does not do, and why |
 

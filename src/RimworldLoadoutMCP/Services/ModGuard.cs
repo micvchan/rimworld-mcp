@@ -145,11 +145,16 @@ public static class ModGuard
         public long DllBytes { get; set; }
         public long MaxMtimeTicks { get; set; }
         public string DllHash { get; set; } = "";
+        /// <summary>非 DLL 资源：XML、贴图、音频、配置等。投毒也可能落在这些文件上，所以一并记指纹。</summary>
+        public int ResCount { get; set; }
+        public long ResBytes { get; set; }
+        public long ResMtimeTicks { get; set; }
+        public string ResHash { get; set; } = "";
     }
 
     public sealed class FpLedger
     {
-        public int Schema { get; set; } = 1;
+        public int Schema { get; set; } = 2;
         public string Version { get; set; } = "";
         public string CreatedAt { get; set; } = "";
         public int Root { get; set; }
@@ -166,7 +171,7 @@ public static class ModGuard
         try
         {
             var l = JsonSerializer.Deserialize<FpLedger>(File.ReadAllText(p));
-            return l?.Schema == 1 ? l : null;
+            return l?.Schema == 2 ? l : null;
         }
         catch { return null; }
     }
@@ -211,38 +216,57 @@ public static class ModGuard
             PublishedFileId = m.PublishedFileId
         };
 
-        var files = new List<(string Rel, long Size)>();
-        var parts = new List<string>();
-        long bytes = 0;
-        long maxTicks = 0;
+        var dllParts = new List<string>();
+        var resParts = new List<string>();
+        long dllBytes = 0, resBytes = 0;
+        long dllMaxTicks = 0, resMaxTicks = 0;
+        int dllCount = 0, resCount = 0;
 
         try
         {
-            foreach (var f in Directory.EnumerateFiles(m.Dir, "*.dll", SearchOption.AllDirectories))
+            foreach (var f in Directory.EnumerateFiles(m.Dir, "*", SearchOption.AllDirectories))
             {
-                try
+                FileInfo fi;
+                try { fi = new FileInfo(f); } catch { continue; }
+                var rel = Path.GetRelativePath(m.Dir, f).Replace('\\', '/');
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                var isCode = ext == ".dll" || ext == ".rimunity";
+
+                if (isCode)
                 {
-                    var fi = new FileInfo(f);
-                    bytes += fi.Length;
-                    if (fi.LastWriteTimeUtc.Ticks > maxTicks) maxTicks = fi.LastWriteTimeUtc.Ticks;
-                    var rel = Path.GetRelativePath(m.Dir, f).Replace('\\', '/');
-                    files.Add((rel, fi.Length));
-                    if (withHash) parts.Add($"{rel}|{fi.Length}|{Sha256(f)}");
+                    dllCount++;
+                    dllBytes += fi.Length;
+                    if (fi.LastWriteTimeUtc.Ticks > dllMaxTicks) dllMaxTicks = fi.LastWriteTimeUtc.Ticks;
+                    if (withHash) dllParts.Add($"{rel}|{fi.Length}|{Sha256(f)}");
                 }
-                catch { }
+                else
+                {
+                    resCount++;
+                    resBytes += fi.Length;
+                    if (fi.LastWriteTimeUtc.Ticks > resMaxTicks) resMaxTicks = fi.LastWriteTimeUtc.Ticks;
+                    if (withHash) resParts.Add($"{rel}|{fi.Length}|{Sha256(f)}");
+                }
             }
         }
         catch { }
 
-        entry.DllCount = files.Count;
-        entry.DllBytes = bytes;
-        entry.MaxMtimeTicks = maxTicks;
+        entry.DllCount = dllCount;
+        entry.DllBytes = dllBytes;
+        entry.MaxMtimeTicks = dllMaxTicks;
+        entry.ResCount = resCount;
+        entry.ResBytes = resBytes;
+        entry.ResMtimeTicks = resMaxTicks;
+
         if (withHash)
         {
-            parts.Sort(StringComparer.Ordinal);
-            entry.DllHash = parts.Count == 0
+            dllParts.Sort(StringComparer.Ordinal);
+            resParts.Sort(StringComparer.Ordinal);
+            entry.DllHash = dllParts.Count == 0
                 ? "none"
-                : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", parts)))).ToLowerInvariant();
+                : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", dllParts)))).ToLowerInvariant();
+            entry.ResHash = resParts.Count == 0
+                ? "none"
+                : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", resParts)))).ToLowerInvariant();
         }
 
         return entry;
@@ -311,19 +335,29 @@ public static class ModGuard
             }
 
             var m2 = hits[0];
-            var now = Measure(m2, withHash: false);
-            var cheapChanged = now.DllCount != e.DllCount || now.DllBytes != e.DllBytes ||
-                               now.MaxMtimeTicks != e.MaxMtimeTicks;
+            var nowCheap = Measure(m2, withHash: false);
+            var dllCheap = nowCheap.DllCount != e.DllCount || nowCheap.DllBytes != e.DllBytes ||
+                           nowCheap.MaxMtimeTicks != e.MaxMtimeTicks;
+            var resCheap = nowCheap.ResCount != e.ResCount || nowCheap.ResBytes != e.ResBytes ||
+                           nowCheap.ResMtimeTicks != e.ResMtimeTicks;
 
-            if (!cheapChanged) continue;
+            if (!dllCheap && !resCheap) continue;
 
             // 便宜的变了：可能是「只是改了时间戳/重新下载」，也可能真变了，算哈希定案
             var hashed = Measure(m2, withHash: true);
             diff.Hashed++;
-            if (!string.Equals(hashed.DllHash, e.DllHash, StringComparison.Ordinal))
-                diff.Changes.Add(new FpChange("changed", e.PackageId, m2.Folder, m2.Dir,
-                    $"DLL 内容与台账不同（寄存器：{e.DllCount} 个 / {e.DllBytes:N0} B → {hashed.DllCount} 个 / {hashed.DllBytes:N0} B）。" +
-                    "若是模组自己更新，属于正常；若不是你主动更新的，先别启动游戏，用 scan_mod 看一遍"));
+            var dllChanged = !string.Equals(hashed.DllHash, e.DllHash, StringComparison.Ordinal);
+            var resChanged = !string.Equals(hashed.ResHash, e.ResHash, StringComparison.Ordinal);
+            if (!dllChanged && !resChanged) continue;
+
+            var what = new List<string>();
+            if (dllChanged) what.Add("DLL/程序集");
+            if (resChanged) what.Add("资源文件（XML/贴图/音频/配置）");
+            var detail = $"模组内容与台账不同（{string.Join("、", what)}）。" +
+                         $"寄存器：程序集 {e.DllCount} 个 / {e.DllBytes:N0} B → {hashed.DllCount} 个 / {hashed.DllBytes:N0} B，" +
+                         $"资源 {e.ResCount} 个 / {e.ResBytes:N0} B → {hashed.ResCount} 个 / {hashed.ResBytes:N0} B。" +
+                         "若是模组自己更新，属于正常；若不是你主动更新的，先别启动游戏，用 scan_mod 看一遍";
+            diff.Changes.Add(new FpChange("changed", e.PackageId, m2.Folder, m2.Dir, detail));
         }
 
         // 同一个 id 冒出了台账里没有的副本 —— 这正是「顶替」的形状

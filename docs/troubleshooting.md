@@ -66,6 +66,21 @@ Preloader\FastStartPreloader
 
 One path substring per line, case-insensitive, merged into every `scan_mod` call. Whatever is still visible afterwards is what you haven't vouched for.
 
+## Blocked by security software (server / script flagged as suspicious)
+
+Our artifacts are locally built .NET DLLs and PowerShell scripts with no code signature, so some AV products (Kaspersky included) may block or quarantine them. To let the tool run, add the following **our-own-artifact** locations to the AV's trust / exclusion list:
+
+- Build output: the DLL / exe under the repo `src\<server>\bin\`
+- Tool scripts: the `.ps1` files under `E:\RimWorld\Tools\`
+- State directory: `<RIMWORLD_ROOT>\_State\` (scan ledger, fingerprints, cache)
+
+Notes:
+
+- **Do not add the mod folders themselves (`Mods`, workshop `content`) to exclusions** — those are the objects being scanned; excluding them defeats the check.
+- An exclusion only keeps our own tool from being falsely killed; it does not vouch for any mod. Mods are still judged by `scan_mod` / `check_shadow` / `check_fingerprint`.
+- Kaspersky: Settings → Threats and exclusions → Manage exclusions → add the locations above. Other AVs have a similar section.
+- If the AV already quarantined a server DLL, restore it from quarantine before adding the exclusion, or the next build gets blocked again.
+
 ## Start over
 
 Delete `<RIMWORLD_ROOT>\_State\`; the next call rebuilds it. Game files, mods and saves are untouched.

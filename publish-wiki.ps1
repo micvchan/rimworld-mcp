@@ -28,6 +28,8 @@ $map = [ordered]@{
     'index-zh.md'               = 'Home-zh.md'
     'getting-started.md'        = 'Getting-Started.md'
     'getting-started-zh.md'     = 'Getting-Started-zh.md'
+    'beginner-guide.md'         = 'Beginner-Guide.md'
+    'beginner-guide-zh.md'      = 'Beginner-Guide-zh.md'
     'troubleshooting.md'        = 'Troubleshooting.md'
     'troubleshooting-zh.md'     = 'Troubleshooting-zh.md'
     'cookbook.md'               = 'Cookbook.md'
@@ -46,6 +48,8 @@ $map = [ordered]@{
     'runtime-errata-zh.md'      = 'Runtime-Errata-zh.md'
     'mod-safety.md'             = 'Mod-Safety.md'
     'mod-safety-zh.md'          = 'Mod-Safety-zh.md'
+    'workshop-enrichment.md'    = 'Workshop-Enrichment.md'
+    'workshop-enrichment-zh.md' = 'Workshop-Enrichment-zh.md'
     'security.md'               = 'Security.md'
     'security-zh.md'            = 'Security-zh.md'
     'ai-collaboration.md'       = 'AI-Collaboration.md'
@@ -91,6 +95,7 @@ function WikiPage([string]$src) {
 
 $en = @(
     @('getting-started.md',          'Getting started'),
+    @('beginner-guide.md',           'Beginner guide'),
     @('troubleshooting.md',          'Troubleshooting'),
     @('cookbook.md',                 'Cookbook'),
     @('compatibility-layer.md',      'Compatibility layer'),
@@ -100,6 +105,7 @@ $en = @(
     @('testing.md',                  'Automated test loop'),
     @('runtime-errata.md',           'Runtime errata'),
     @('mod-safety.md',               'Mod safety'),
+    @('workshop-enrichment.md',      'Workshop enrichment'),
     @('security.md',                 'Security model'),
     @('faq.md',                      'FAQ'),
     @('ai-collaboration.md',         'AI collaboration'),
@@ -107,6 +113,7 @@ $en = @(
 )
 $zh = @(
     @('getting-started-zh.md',       '安装与连接'),
+    @('beginner-guide-zh.md',        '小白入门指南'),
     @('troubleshooting-zh.md',       '排障'),
     @('cookbook-zh.md',              '配方集'),
     @('compatibility-layer-zh.md',   '兼容层'),
@@ -116,6 +123,7 @@ $zh = @(
     @('testing-zh.md',               '自动测试回路'),
     @('runtime-errata-zh.md',        '运行期错误台账'),
     @('mod-safety-zh.md',            '模组安全'),
+    @('workshop-enrichment-zh.md',   '工坊元数据增强'),
     @('security-zh.md',              '安全模型'),
     @('faq-zh.md',                   '常见问答'),
     @('ai-collaboration-zh.md',      'AI 协同说明'),
