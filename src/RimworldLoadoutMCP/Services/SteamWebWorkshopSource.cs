@@ -1,13 +1,14 @@
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace RimworldLoadoutServer.Services;
 
 /// <summary>
-/// 真实工坊数据源：先接 ISteamRemoteStorage/GetPublishedFileDetails/v1 的公开字段。
-/// 只做匿名公开读取，不携带 Cookie / 登录态。作者等级、资料隐私、逐条更新日志
-/// 不在这个接口里，对应字段留空；评论开关由页面兜底尽力补，页面改版时静默降级。
+/// 真实工坊数据源：先接 ISteamRemoteStorage/GetPublishedFileDetails/v1 的公开字段，
+/// 再用静态 HTML 补评论开关、更新日志条目/日期数、作者等级。只做匿名公开读取，
+/// 不携带 Cookie / 登录态；页面改版时对应字段静默留空，不凭线索编造。
 /// </summary>
 public sealed class SteamWebWorkshopSource : IWorkshopSource
 {
@@ -72,6 +73,9 @@ public sealed class SteamWebWorkshopSource : IWorkshopSource
             info.Title = Str(item["title"]);
             info.OwnerSteamId = Str(item["creator"]) ?? Str(item["author"]);
             info.Subscriptions = Int(item["subscriptions"]);
+            info.Favorited = Int(item["favorited"]);
+            // votes_up / votes_down / score 这个匿名端点不返回，解析为 null 属正常，
+            // 不要在页面线索里反推一个评分出来。
             info.VotesUp = Int(item["votes_up"]);
             info.VotesDown = Int(item["votes_down"]);
             info.Score = Dbl(item["score"]);
@@ -79,9 +83,11 @@ public sealed class SteamWebWorkshopSource : IWorkshopSource
             info.TimeCreated = Long(item["time_created"]);
             info.TimeUpdated = Long(item["time_updated"]);
 
-            // 页面兜底：只补 API 没给的评论开关；作者等级/隐私、更新日志日期数在静态
-            // HTML 里拿不到，留空，不凭页面线索编造。页面改版时这一层静默降级。
+            // 页面兜底：API 没给的字段由静态 HTML 尽力补；任一层失败都静默降级，
+            // 不凭页面线索编造。页面改版时这一层只少取几个字段，不影响 API 主数据。
             await TryFillCommentsFromPage(info, publishedFileId, ct).ConfigureAwait(false);
+            await TryFillChangelogFromPage(info, publishedFileId, ct).ConfigureAwait(false);
+            await TryFillProfileFromPage(info, ct).ConfigureAwait(false);
             return info;
         }
         catch (OperationCanceledException)
@@ -115,6 +121,53 @@ public sealed class SteamWebWorkshopSource : IWorkshopSource
                 info.CommentsOpen = false;
         }
         catch { /* 页面兜底失败不影响 API 已取到的字段 */ }
+    }
+
+    private async Task TryFillChangelogFromPage(WorkshopInfo info, string id, CancellationToken ct)
+    {
+        try
+        {
+            var url = $"https://steamcommunity.com/sharedfiles/filedetails/changelog/{Uri.EscapeDataString(id)}";
+            using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return;
+            var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+            // 每个更新一条 headline；条目内 <p id="<unix 时间戳>">。日期数按时间戳对应的
+            // UTC 日期去重，避免解析 “28 Oct” 这种缺年份的文本。
+            var entries = Regex.Matches(html, "changelog headline");
+            info.ChangelogEntryCount = entries.Count;
+
+            var dates = new HashSet<string>();
+            foreach (Match m in Regex.Matches(html, "<p id=\"(\\d+)\">"))
+            {
+                if (long.TryParse(m.Groups[1].Value, out var ts))
+                    dates.Add(DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime.ToString("yyyy-MM-dd"));
+            }
+            info.ChangelogDateCount = dates.Count;
+        }
+        catch { /* 更新日志兜底失败不影响其它字段 */ }
+    }
+
+    private async Task TryFillProfileFromPage(WorkshopInfo info, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(info.OwnerSteamId)) return;
+        try
+        {
+            var url = $"https://steamcommunity.com/profiles/{Uri.EscapeDataString(info.OwnerSteamId)}";
+            using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return;
+            var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+            var lvl = Regex.Match(html, "friendPlayerLevelNum\">(\\d+)<");
+            if (lvl.Success)
+            {
+                info.ProfileLevel = lvl.Groups[1].Value;
+                // 匿名读不到显式隐私档位：等级/资料可见就记 public，取不到则留空，
+                // 不臆断成 private / friends-only。
+                info.ProfileVisibility = "public";
+            }
+        }
+        catch { /* 作者资料兜底失败不影响其它字段 */ }
     }
 }
 

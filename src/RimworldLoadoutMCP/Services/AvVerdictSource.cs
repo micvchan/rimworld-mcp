@@ -241,6 +241,87 @@ public sealed class KasperskyAvpSource : IAvVerdictSource
 }
 
 /// <summary>
+/// 本地杀软判定的本地缓存装饰器：按文件内容 SHA256 落台账，避免对同一文件反复调用
+/// avp.com。文件内容一变哈希就变，自然重扫；缓存只存本机，不上传任何内容。
+/// 缓存结论同样只是线索，不改变“引擎命中不能单独定高危”的口径。
+/// </summary>
+public sealed class CachedAvVerdictSource : IAvVerdictSource
+{
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromDays(7);
+    private readonly IAvVerdictSource _inner;
+
+    public CachedAvVerdictSource(IAvVerdictSource inner) => _inner = inner;
+
+    public async Task<AvVerdict?> CheckAsync(string filePath, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return await _inner.CheckAsync(filePath, ct).ConfigureAwait(false);
+
+        var hash = FileHash(filePath);
+        var cachePath = CachePath(hash);
+        var cached = ReadCache(cachePath);
+        if (cached is { } c && !IsStale(c.scannedAt))
+            return c.verdict;
+
+        var verdict = await _inner.CheckAsync(filePath, ct).ConfigureAwait(false);
+        if (verdict is { UnavailableReason: null })
+            WriteCache(cachePath, verdict);
+        return verdict;
+    }
+
+    private static bool IsStale(DateTimeOffset scannedAt) =>
+        DateTimeOffset.UtcNow - scannedAt > CacheTtl;
+
+    private static string FileHash(string path)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        using var fs = File.OpenRead(path);
+        var bytes = sha.ComputeHash(fs);
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    private static string CachePath(string hash)
+    {
+        var root = SafeRoot();
+        var dir = Path.Combine(root, "_State", "av");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, $"{hash}.json");
+    }
+
+    private static string SafeRoot()
+    {
+        try { return RimWorldPaths.Root; }
+        catch { return Path.Combine(Path.GetTempPath(), "rimworld-av-cache"); }
+    }
+
+    private static (DateTimeOffset scannedAt, AvVerdict verdict)? ReadCache(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            if (!doc.RootElement.TryGetProperty("scannedAt", out var at)) return null;
+            var scannedAt = at.GetDateTimeOffset();
+            if (!doc.RootElement.TryGetProperty("verdict", out var el) || el.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return null;
+            var verdict = System.Text.Json.JsonSerializer.Deserialize<AvVerdict>(el.GetRawText());
+            return verdict is null ? null : (scannedAt, verdict);
+        }
+        catch { return null; }
+    }
+
+    private static void WriteCache(string path, AvVerdict verdict)
+    {
+        try
+        {
+            var entry = new { scannedAt = DateTimeOffset.UtcNow, verdict };
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(entry));
+        }
+        catch { /* 缓存写失败不影响扫描主流程 */ }
+    }
+}
+
+/// <summary>
 /// 数据源选择：默认走 Noop 离线兜底；只有把环境变量 RIMWORLD_AV_CHECK
 /// 设为 1（或 true）才切到本地杀软扫描源。离线扫描路径不受影响。
 /// </summary>
@@ -253,7 +334,7 @@ public static class AvVerdictSourceFactory
             var v = Environment.GetEnvironmentVariable("RIMWORLD_AV_CHECK");
             var enabled = string.Equals(v, "1", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
-            return enabled ? new KasperskyAvpSource() : new NoopAvVerdictSource();
+            return enabled ? new CachedAvVerdictSource(new KasperskyAvpSource()) : new NoopAvVerdictSource();
         }
     }
 }

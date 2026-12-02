@@ -62,6 +62,7 @@ If an AV engine is installed locally, it can be asked to scan one file on demand
 
 - An engine hit lands in its own evidence bucket and **cannot set a high verdict on its own**: obfuscated or preloader mods are flagged falsely all the time. A hit means "the engine matched a shape", not "this is malware".
 - Only a per-file on-demand scan is wired; there is no bulk scan over the whole modlist by default, and no reading of past on-access history or KSN reputation.
+- Verdicts are cached locally by file SHA-256 under `_State/av/<hash>.json` (7-day TTL) so the same file is not scanned again on every call; a changed file has a new hash and is rescanned. The cache holds local verdicts only and is never uploaded.
 - If no AV / CLI is found, the verdict returns `noop_source` / `cli_not_found` with the other fields empty.
 
 ## Community red flags: coverage matrix
@@ -71,9 +72,9 @@ The red flags community threads list, mapped to what this toolkit covers today:
 | # | Community red flag | Covered where | Offline? |
 | --- | --- | --- | --- |
 | 1 | AI cover / textures / text; mods share a naming template | Scanner does name-template clustering, duplicate-description and placeholder checks; AI-generated images themselves cannot be judged offline | Partial |
-| 2 | Private profile, low Steam level | Not built; [design only](workshop-enrichment.md) — author profile level and visibility from the workshop page | No |
-| 3 | Few subscriptions with suspiciously low or high ratings (bought votes), comments closed | Subscribers and vote ratio from the Steam API; comment flag via best-effort page fallback; [design notes](workshop-enrichment.md) | No |
-| 4 | One changelog entry but two update dates | Not built; [design only](workshop-enrichment.md) — changelog entries versus distinct update dates | No |
+| 2 | Private profile, low Steam level | Author level via the profile page fallback; the explicit privacy tier cannot be read anonymously (see [Workshop enrichment](workshop-enrichment.md)) | No |
+| 3 | Few subscriptions with suspiciously low or high ratings (bought votes), comments closed | Subscribers, favorites and views from the Steam API; comment flag via best-effort page fallback; vote up/down and score are not returned anonymously | No |
+| 4 | One changelog entry but two update dates | Changelog entry count versus distinct dates, parsed from the changelog page fallback; [design notes](workshop-enrichment.md) | No |
 | 5 | Copy-paste impersonator of a popular mod | `check_shadow` (packageId collision + workshop id vs folder mismatch) plus scanner same-name / near-name comparison | Yes |
 | 6 | Latent payload: clean at first, poisoned in a later update | `check_fingerprint` compares assembly and resource hashes against the validated baseline | Yes |
 | 7 | Report a popular mod off, then re-upload under the same name | Same as #5: packageId shadowing + name collision | Yes |
@@ -88,7 +89,7 @@ For a well-known author whose account was hijacked to upload stolen work: locall
 - **It cannot prove a mod is clean.** `check_fingerprint` compares against a state you once accepted; if that state was already compromised, it will keep saying "consistent". Static scanning finds shapes, not intent.
 - **It cannot see what a mod downloads at runtime.** A clean-looking DLL that fetches a payload later is out of reach of any offline check.
 - **It cannot fix the ambiguity, only report it.** When two folders claim one id, delete one — the tool tells you which two collide on which id, not which is safe.
-- **It cannot see workshop-side data.** Subscribers, vote ratio, comment flag, author level and privacy, update history, and whether a cover is AI-generated all require reading the workshop page online; an offline scan must not fake those judgments from local clues. The optional online layer is sketched in [Workshop enrichment](workshop-enrichment.md); it stays off by default and can only corroborate local evidence, never set a high verdict on its own.
+- **It cannot see workshop-side data.** Subscribers, vote numbers, comment flag, author level and privacy, update history, and whether a cover is AI-generated all require reading the workshop page online; an offline scan must not fake those judgments from local clues. The optional online layer is sketched in [Workshop enrichment](workshop-enrichment.md); it stays off by default and can only corroborate local evidence, never set a high verdict on its own.
 - **It cannot read the AV's own verdict history.** It can only scan one file on demand; past real-time-protection records, quarantine contents and KSN reputation level are out of reach.
 
 So the workflow it supports is: scan before enabling, fingerprint after verifying, re-check after every update. Order of operations matters more than any one check.

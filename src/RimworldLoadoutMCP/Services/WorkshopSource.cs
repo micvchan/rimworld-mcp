@@ -21,6 +21,7 @@ public sealed class WorkshopInfo
     public string? Title { get; set; }
     public string? OwnerSteamId { get; set; }
     public int? Subscriptions { get; set; }
+    public int? Favorited { get; set; }
     public int? VotesUp { get; set; }
     public int? VotesDown { get; set; }
     public double? Score { get; set; }

@@ -15,31 +15,32 @@ The offline tools work with no network. The optional online layer is partly wire
 
 Community threads list red flags that live on the workshop page, not in the mod files:
 
-| # | Red flag | What the online layer would read |
+| # | Red flag | What the online layer reads today |
 | --- | --- | --- |
-| 2 | Private profile, low Steam level | Author profile level and visibility (public / friends-only / private) |
-| 3 | Few subscriptions with suspiciously low or high ratings; comments closed | Subscriptions, up/down votes, vote score, views; whether comments are open |
-| 4 | One changelog entry but two update dates | Changelog entries versus distinct update dates in the item history |
-| — | Public warnings about this author or mod | Forum / thread / comment mentions that name the author, SteamID or mod, with source, date and link; a lead to check, not a verdict |
+| 2 | Private profile, low Steam level | Author level from the profile page; the explicit privacy tier (public / friends-only / private) cannot be read anonymously — a visible level is recorded as `public`, otherwise the field stays null |
+| 3 | Few subscriptions with suspiciously low or high ratings; comments closed | Subscriptions, favorites, views; whether comments are open. Up/down votes and vote score are **not** returned by the anonymous endpoint and stay null |
+| 4 | One changelog entry but two update dates | Changelog entry count versus distinct update dates, parsed from the changelog page |
+| — | Public warnings about this author or mod | Not automated: there is no stable public cross-site search. A warning stays a manual check — any source, date and link recorded are a lead to verify, not a verdict |
 
 ## Source per signal
 
 | Signal | Source | Access | Notes |
 | --- | --- | --- | --- |
-| Subscriptions, votes up/down, vote score, views, owner SteamID, tags, created/updated | `ISteamRemoteStorage/GetPublishedFileDetails/v1` (POST) | Public read, no login | Primary source; unlisted / friends-only items return sparse or empty data — record that, do not guess |
-| Author level, profile visibility | Profile page `https://steamcommunity.com/profiles/<steamid>/`, or an ISteamUser summary | Page scrape fallback, or Web API that may require a key | A private profile reports `unknown`; a hidden level must not be read as a low level |
-| Changelog / version history | The workshop item's changelog page (`filedetails/changelog/<publishedfileid>`) | Page scrape fallback | One note per update, each with its date; count entries and distinct dates |
+| Subscriptions, favorites, views, owner SteamID, tags, created/updated | `ISteamRemoteStorage/GetPublishedFileDetails/v1` (POST) | Public read, no login | Primary source; unlisted / friends-only items return sparse or empty data — record that, do not guess. Votes up/down and score are not in this anonymous response |
+| Author level | Profile page `https://steamcommunity.com/profiles/<steamid>/` | Page scrape fallback | Read from `friendPlayerLevelNum`; a hidden level must not be read as a low level |
+| Profile visibility | — | Not readable anonymously | No public field exposes the friends-only / private tier; the code only records `public` when the level and profile render, otherwise null |
+| Changelog / version history | The workshop item's changelog page (`filedetails/changelog/<publishedfileid>`) | Page scrape fallback | Entry count from the update headlines; distinct dates from the per-entry `<p id="<unix ts>">` timestamps |
 | Comments open / closed | The item's comments section on the filedetails page | Page scrape fallback | Absence of a comment thread or a "comments disabled" state |
-| Public warnings | Public forum / thread / workshop comment search | Read-only web lookup | Only stores source, date, quoted note and URL; does not verify the claim |
+| Public warnings | Manual only | Read-only web lookup, not automated | Only stores source, date, quoted note and URL; does not verify the claim |
 
 API fields are the primary source; HTML scraping fills only the fields the API leaves out, so a page redesign degrades the fallback, not the main data.
 
 ## Proposed architecture
 
 - **Abstraction.** An `IWorkshopSource` with one method: `Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)`.
-- **Record.** `WorkshopInfo` carries `title`, `ownerSteamId`, `subscriptions`, `votesUp`, `votesDown`, `score`, `views`, `timeCreated`, `timeUpdated`, `profileLevel`, `profileVisibility`, `changelogEntryCount`, `changelogDateCount`, `commentsOpen`, `publicWarnings[]`, `fetchedAt`, and `unavailableReason`.
+- **Record.** `WorkshopInfo` carries `title`, `ownerSteamId`, `subscriptions`, `favorited`, `votesUp`, `votesDown`, `score`, `views`, `timeCreated`, `timeUpdated`, `profileLevel`, `profileVisibility`, `changelogEntryCount`, `changelogDateCount`, `commentsOpen`, `publicWarnings[]`, `fetchedAt`, and `unavailableReason`.
 - **Sources.** `NoopWorkshopSource` returns empty and is the default when networking is disabled or unreachable. `SteamWebWorkshopSource` calls `GetPublishedFileDetails/v1` for the public fields listed below; it only runs when `RIMWORLD_WORKSHOP_ONLINE=1` is set, so the offline path is unchanged.
-- **Covered by the API today.** Title, owner SteamID, subscriptions, votes up/down, vote score, views, created/updated timestamps. The page fallback currently fills only comment state (`commentsOpen`); author level/visibility and per-entry changelog dates still stay null.
+- **Covered today.** The API fills title, owner, subscriptions, favorites, views, timestamps. The page fallback fills comment state, changelog entry/date counts, and author level. Votes up/down and score stay null (not returned anonymously); the explicit privacy tier stays null.
 - **Two entry points, one enricher.** The same source feeds both an on-demand MCP read tool (`workshop_info`) and a batch step alongside `ModHealthScan.ps1`; the user picks which to use. The batch scanner reads the local workshop cache only — it does not make network calls itself.
 - **Optional key.** A Steam Web API key, if used, is self-applied per user and stored in local config only; there is no central key store. No key falls back to anonymous public reads.
 - **Cache (wired).** Per-id JSON under `_State/workshop/<id>.json`, 24 h TTL, stale-while-revalidate: on a fetch failure an older cached entry is returned marked `stale_revalidate_failed`; transient failures are not written back to the cache.
@@ -65,7 +66,7 @@ The offline scanner compares what a mod claims to be (name, packageId) against t
 
 ## Open questions for the maintainer
 
-1. Cache TTL and stale-while-revalidate policy — settled: 24 h TTL, stale served on revalidate failure. The remaining uncovered fields (author level/visibility, changelog entry vs date counts) need a real page sample before a fallback can be written honestly.
+1. Cache TTL and stale-while-revalidate policy — settled: 24 h TTL, stale served on revalidate failure. Author level and changelog counts are now filled from page fallbacks; the explicit privacy tier and vote/score numbers remain unavailable anonymously and are left null by design.
 
 ## What stays out of scope
 

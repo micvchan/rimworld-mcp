@@ -22,6 +22,13 @@
 
 ## [Unreleased]
 
+### 新增 — 实测工坊字段、等级/更新日志页面兜底、AV 判定本地缓存
+
+- **工坊 API 字段已联网实测。** 匿名 `GetPublishedFileDetails` 返回标题、作者、订阅、收藏、浏览量、时间戳和标签；**不**返回好评/差评与评分，这些字段留空。既有 `commentsOpen` 兜底已对着真实详情页确认命中。
+- **资料页与更新日志兜底。** 资料页取作者等级（`friendPlayerLevelNum`）；显式隐私档位匿名读不到，只有等级渲染出来才记 `public`，否则留空。变更日志页取条目数（更新标题数）与不同日期数（按每条 `<p id="unix 时间戳">` 转 UTC 日期去重）。
+- **AV 判定本地缓存。** `CachedAvVerdictSource` 包住 Kaspersky 源，按文件 SHA-256 把判定存到 `_State/av/<hash>.json`（7 天 TTL）；同一文件不重复扫描，文件内容一变哈希就变、会重扫。缓存只存本机判定结果，绝不上传。AV 仍是按文件按需调用，不对整个模组列表批量跑。
+- **仍然够不着。** 公开跨站警告检索不做自动化（没有稳定的公开搜索）；账号归属或作者盗号无法从本地/公开元数据核验。真实恶意样本的威胁名布局仍未复核——EICAR 是非恶意测试串。
+
 ### 新增 — 628 个模组两轮验收的运行期错误台账
 
 `docs/runtime-errata.md` / `docs/runtime-errata-zh.md`（wiki `Runtime-Errata` / `Runtime-Errata-zh`）把一次完整的 1.7 验收写成数字而不是印象：启动、载入 1.6 写出的 72 MB 存档、3 倍速跑九个游戏小时、退出到桌面，两轮——干净退出，`Application Error` 事件 0 条，`InvalidProgramException` / `TypeLoadException` 均为 0。

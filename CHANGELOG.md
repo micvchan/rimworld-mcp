@@ -20,6 +20,13 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — verified workshop fields, level/changelog page fallbacks, and an AV verdict cache
+
+- **Workshop API fields verified live.** Anonymous `GetPublishedFileDetails` returns title, creator, subscriptions, favorites, views, timestamps and tags; it does **not** return votes up/down or score, so those stay null. The existing `commentsOpen` fallback was confirmed against a real details page.
+- **Profile and changelog fallbacks.** The profile page supplies author level (`friendPlayerLevelNum`); the explicit privacy tier cannot be read anonymously, so it is recorded as `public` only when the level renders, otherwise null. The changelog page supplies entry count (update headlines) and distinct date count (per-entry unix timestamps, de-duplicated by UTC date).
+- **AV verdict local cache.** `CachedAvVerdictSource` wraps the Kaspersky source and stores verdicts by file SHA-256 under `_State/av/<hash>.json` (7-day TTL); an unchanged file is not scanned again, a changed file has a new hash and is rescanned. The cache holds local verdicts only and is never uploaded. AV stays per-file on demand; there is still no bulk scan over the modlist.
+- **Still out of reach.** Public cross-site warning search is not automated (no stable public search); account ownership or a hijacked author account cannot be verified from local or public metadata. A real malware sample's threat-name layout remains untested — EICAR is a non-malware test string.
+
 ### Added — mod-safety coverage matrix and offline scan signals
 
 `docs/mod-safety.md` / `docs/mod-safety-zh.md` now map the red flags community threads list to the tools that cover them, and mark which need online workshop data. The offline `ModHealthScan.ps1` batch report gains weak naming and text signals: same name under a different packageId, near-identical names, a shared name prefix template, short or duplicated descriptions, placeholder/TODO wording, and a missing author. These add weight only and never set a high level on their own.

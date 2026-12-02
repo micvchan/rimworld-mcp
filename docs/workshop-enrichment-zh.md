@@ -13,31 +13,32 @@ title: 工坊元数据增强（联网信号）
 
 社区帖子列出的可疑特征，往往住在工坊页面上，而不在模组文件里：
 
-| # | 可疑特征 | 联网层会读取的内容 |
+| # | 可疑特征 | 联网层目前能读取的内容 |
 | --- | --- | --- |
-| 2 | 私密资料、Steam 等级很低 | 作者资料等级与可见性（公开 / 仅好友 / 私密） |
-| 3 | 订阅很少、好评比异常；评论被关闭 | 订阅数、好评 / 差评、评分、浏览量；评论是否开放 |
-| 4 | 一条改动说明却有两个更新日期 | 更新日志条数与历史里不同更新日期的数量 |
-| — | 关于该作者或模组的公开警告 | 论坛 / 帖子 / 评论里点名作者、SteamID 或模组的内容，带来源、日期和链接；是值得核查的线索，不是结论 |
+| 2 | 私密资料、Steam 等级很低 | 作者等级从资料页取；显式隐私档位（公开 / 仅好友 / 私密）匿名读不到——等级/资料可见才记 `public`，否则留空 |
+| 3 | 订阅很少、好评比异常；评论被关闭 | 订阅数、收藏数、浏览量、评论是否开放。好评/差评与评分这个匿名接口不返回，留空 |
+| 4 | 一条改动说明却有两个更新日期 | 更新日志条目数与不同更新日期数，从变更日志页解析 |
+| — | 关于该作者或模组的公开警告 | 不做自动化：没有稳定的公开跨站检索。警告仍靠人工排查；留存的来源、日期、链接只是待核查线索，不是结论 |
 
 ## 各信号的数据来源
 
 | 信号 | 来源 | 访问方式 | 备注 |
 | --- | --- | --- | --- |
-| 订阅数、好评 / 差评、评分、浏览量、作者 SteamID、标签、创建 / 更新时间 | `ISteamRemoteStorage/GetPublishedFileDetails/v1`（POST） | 公开读取，无需登录 | 主源；未列出 / 仅好友可见的条目返回稀疏或为空，如实记录，不要猜 |
-| 作者等级、资料可见性 | 资料页 `https://steamcommunity.com/profiles/<steamid>/`，或 ISteamUser 汇总接口 | 页面抓取兜底，或可能需要 key 的 Web API | 私密资料记为 `unknown`；看不到等级不能当成等级低 |
-| 更新日志 / 版本历史 | 条目变更日志页（`filedetails/changelog/<publishedfileid>`） | 页面抓取兜底 | 每次更新一条记录、带日期；统计条数与不同日期数 |
+| 订阅数、收藏数、浏览量、作者 SteamID、标签、创建 / 更新时间 | `ISteamRemoteStorage/GetPublishedFileDetails/v1`（POST） | 公开读取，无需登录 | 主源；未列出 / 仅好友可见的条目返回稀疏或为空，如实记录，不要猜。好评/差评与评分不在这个匿名响应里 |
+| 作者等级 | 资料页 `https://steamcommunity.com/profiles/<steamid>/` | 页面抓取兜底 | 从 `friendPlayerLevelNum` 读；看不到等级不能当成等级低 |
+| 资料可见性 | — | 匿名读不到 | 没有公开字段暴露仅好友 / 私密档位；等级资料渲染出来才记 `public`，否则留空 |
+| 更新日志 / 版本历史 | 条目变更日志页（`filedetails/changelog/<publishedfileid>`） | 页面抓取兜底 | 条目数取更新标题数；不同日期数按每条 `<p id="<unix 时间戳>">` 去重 |
 | 评论开放 / 关闭 | filedetails 页面的评论区 | 页面抓取兜底 | 没有评论串，或处于“评论已关闭”状态 |
-| 公开警告 | 公开论坛 / 帖子 / 工坊评论检索 | 只读联网查询 | 只存来源、日期、摘录和链接；不核实说法是否属实 |
+| 公开警告 | 仅人工 | 只读联网查询，不自动化 | 只存来源、日期、摘录和链接；不核实说法是否属实 |
 
 API 字段作为主源；HTML 抓取只补 API 拿不到的字段，因此页面改版只会让兜底降级，不影响主数据。
 
 ## 拟定架构
 
 - **抽象层。** `IWorkshopSource`，单一方法：`Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)`。
-- **数据结构。** `WorkshopInfo` 携带 `title`、`ownerSteamId`、`subscriptions`、`votesUp`、`votesDown`、`score`、`views`、`timeCreated`、`timeUpdated`、`profileLevel`、`profileVisibility`、`changelogEntryCount`、`changelogDateCount`、`commentsOpen`、`publicWarnings[]`、`fetchedAt`、`unavailableReason`。
+- **数据结构。** `WorkshopInfo` 携带 `title`、`ownerSteamId`、`subscriptions`、`favorited`、`votesUp`、`votesDown`、`score`、`views`、`timeCreated`、`timeUpdated`、`profileLevel`、`profileVisibility`、`changelogEntryCount`、`changelogDateCount`、`commentsOpen`、`publicWarnings[]`、`fetchedAt`、`unavailableReason`。
 - **实现。** `NoopWorkshopSource` 返回空结果；联网关闭或不可达时作为默认。`SteamWebWorkshopSource` 对接 `GetPublishedFileDetails/v1` 取下面这些公开字段；只有设了 `RIMWORLD_WORKSHOP_ONLINE=1` 才会联网，离线路径不变。
-- **这个接口目前能取到。** 标题、作者 SteamID、订阅数、好评/差评、评分、浏览量、创建/更新时间。页面兜底目前只补评论开关（`commentsOpen`）；作者等级/资料隐私、逐条更新日志日期仍留空。
+- **目前能取到。** API 填标题、作者、订阅、收藏、浏览量、时间戳；页面兜底补评论开关、更新日志条目/日期数、作者等级。好评/差评与评分留空（匿名不返回）；显式隐私档位留空。
 - **两个入口，同一个增强器。** 同一数据源同时喂给一个按需调用的 MCP 只读工具（`workshop_info`，查单个模组）和一个跟 `ModHealthScan.ps1` 一起跑的批量步骤（把本地清单查进报告）；用户自己选用哪个。批量脚本本身不联网，只读本地工坊缓存。
 - **可选 key。** Steam Web API key 如果使用，由每位用户自行申请、只存在本地配置里，没有中心密钥库；不填 key 就退回匿名公开读取。
 - **缓存（已接）。** 按条目存 JSON 到 `_State/workshop/<id>.json`，TTL 24 小时，过期先回旧值（stale-while-revalidate）：刷新失败时返回旧缓存并标 `stale_revalidate_failed`；临时失败不回写缓存。
@@ -63,7 +64,7 @@ API 字段作为主源；HTML 抓取只补 API 拿不到的字段，因此页面
 
 ## 留给维护者的待决问题
 
-1. 缓存 TTL 与「过期前先用旧值」策略——已定稿：TTL 24 小时，刷新失败时回旧值。剩下未覆盖的字段（作者等级/隐私、更新日志条数与日期数）需要先拿到真实页面样本，才能如实写兜底。
+1. 缓存 TTL 与「过期前先用旧值」策略——已定稿：TTL 24 小时，刷新失败时回旧值。作者等级与更新日志条数已由页面兜底补上；显式隐私档位、好评/评分数字匿名拿不到，按设计留空。
 
 ## 明确不做的范围
 
