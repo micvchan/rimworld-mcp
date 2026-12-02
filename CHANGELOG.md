@@ -20,6 +20,11 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — workshop copies in shadow groups, and a bulk AV scan
+
+- **`check_shadow` merges workshop copies into collision groups.** Previously only the version `Mods` folder was grouped; now the Steam workshop `content/294100` copies are included as well, so cross-directory shadowing (one copy in the workshop, one local, or two copies both in the workshop) is surfaced instead of missed. Each copy reports its `source` (`mods_dir` / `workshop`).
+- **New `av_scan_all` tool.** Walks every selected mod's code and executables (DLL/.rimunity/exe/scr/com/pif/msi/cpl) and runs the same cached local-AV verdict over them, serially. Off by default (`RIMWORLD_AV_CHECK=1` enables the engine); an engine hit remains a lead only and cannot set a high verdict on its own.
+
 ## [0.5.1] — 2026-12-02
 
 ### Fixed — cache layers degrade instead of throwing

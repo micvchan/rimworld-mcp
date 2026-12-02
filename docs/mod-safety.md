@@ -20,7 +20,7 @@ In May 2026 two workshop mods were caught doing exactly this class of thing: sto
 
 ## `check_shadow`
 
-Groups every discovered mod by packageId and reports the groups with more than one member — **including the copies you never enabled**, which is the part a normal modlist view cannot show you.
+Groups every discovered mod by packageId and reports the groups with more than one member — **including the copies you never enabled**, which is the part a normal modlist view cannot show you. The merge covers both the version `Mods` folder and the Steam workshop `content/294100` folder, so a collision that spans directories (one copy in the workshop, one local, or two copies both in the workshop) is surfaced instead of missed.
 
 Each group carries three pieces of corroborating evidence:
 
@@ -61,7 +61,7 @@ Naming and text signals are **weak by design**: they add weight but never set a 
 If an AV engine is installed locally, it can be asked to scan one file on demand. The `av_check` tool invokes the local Kaspersky `avp.com` CLI with `/i0` (report only — no disinfection, no deletion), so our trigger never modifies a mod file. It stays off by default; `RIMWORLD_AV_CHECK=1` enables it.
 
 - An engine hit lands in its own evidence bucket and **cannot set a high verdict on its own**: obfuscated or preloader mods are flagged falsely all the time. A hit means "the engine matched a shape", not "this is malware".
-- Only a per-file on-demand scan is wired; there is no bulk scan over the whole modlist by default, and no reading of past on-access history or KSN reputation.
+- `av_check` scans one file on demand; `av_scan_all` walks every selected mod's code and executables (DLL/.rimunity/exe/scr/com/pif/msi/cpl) and runs the same cached verdict over them, serially. There is still no reading of past on-access history or KSN reputation.
 - Verdicts are cached locally by file SHA-256 under `_State/av/<hash>.json` (7-day TTL) so the same file is not scanned again on every call; a changed file has a new hash and is rescanned. The cache holds local verdicts only and is never uploaded.
 - The cache is an accelerator only: if the file cannot be hashed or the ledger is unavailable (isolated/locked file, unwritable cache dir), the layer skips the cache and scans the inner source directly; that failure never bubbles up as a tool error.
 - If no AV / CLI is found, the verdict returns `noop_source` / `cli_not_found` with the other fields empty.
@@ -79,7 +79,7 @@ The red flags community threads list, mapped to what this toolkit covers today:
 | 5 | Copy-paste impersonator of a popular mod | `check_shadow` (packageId collision + workshop id vs folder mismatch) plus scanner same-name / near-name comparison | Yes |
 | 6 | Latent payload: clean at first, poisoned in a later update | `check_fingerprint` compares assembly and resource hashes against the validated baseline | Yes |
 | 7 | Report a popular mod off, then re-upload under the same name | Same as #5: packageId shadowing + name collision | Yes |
-| 8 | Local AV flags a file | `av_check` calls the locally installed AV CLI (Kaspersky avp.com) read-only; opt-in via `RIMWORLD_AV_CHECK=1`; an engine hit is a lead only | Local, opt-in |
+| 8 | Local AV flags a file | `av_check` scans one file; `av_scan_all` batches the same verdict over code/executables across selected mods; calls the locally installed AV CLI (Kaspersky avp.com) read-only; opt-in via `RIMWORLD_AV_CHECK=1`; an engine hit is a lead only | Local, opt-in |
 | 9 | Translation/texture pack acting outside its stated scope | Offline `越界` check: name/packageId versus exercised capabilities; framework/compat mods are exempt; weak weight only | Yes |
 
 For a well-known author whose account was hijacked to upload stolen work: locally we can only see whether the packageId author segment and name line up; **account identity cannot be verified offline** — same online limitation as #2.

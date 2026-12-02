@@ -30,7 +30,8 @@ public static class ModGuard
         bool Steam,
         string? PublishedFileId,
         bool PublishedMatchesFolder,
-        string Name);
+        string Name,
+        string Source);
 
     public sealed record ShadowGroup(
         string PackageId,
@@ -54,15 +55,16 @@ public static class ModGuard
 
     private static string Normalize(string id) => (id ?? "").Trim().ToLowerInvariant();
 
-    public static ShadowReport BuildShadow(LoadoutCatalog cat)
+    public static ShadowReport BuildShadow(LoadoutCatalog cat, IReadOnlyList<ModMeta>? allCopies = null)
     {
+        var outer = (allCopies ?? cat.Mods).ToList();
         var report = new ShadowReport
         {
-            Total = cat.Mods.Count,
+            Total = outer.Count,
             Active = cat.ActiveIds.Count
         };
 
-        var indexed = cat.Mods.Select((m, i) => (Meta: m, Index: i)).ToList();
+        var indexed = outer.Select((m, i) => (Meta: m, Index: i)).ToList();
 
         foreach (var g in indexed.GroupBy(x => Normalize(x.Meta.PackageId)))
         {
@@ -98,7 +100,8 @@ public static class ModGuard
                     c.Meta.PublishedFileId,
                     !c.Meta.IsSteam || c.Meta.PublishedFileId == null ||
                     string.Equals(c.Meta.PublishedFileId, c.Meta.Folder, StringComparison.OrdinalIgnoreCase),
-                    c.Meta.Name)).ToList()));
+                    c.Meta.Name,
+                    c.Meta.Source ?? "mods_dir")).ToList()));
         }
 
         report.Groups = report.Groups

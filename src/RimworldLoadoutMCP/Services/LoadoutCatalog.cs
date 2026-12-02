@@ -24,6 +24,8 @@ public sealed class ModMeta
     public bool IsSteam { get; set; }
     public bool HasPackageId { get; set; }
     public int DuplicateCount { get; set; }
+    /// <summary>副本来源：<c>mods_dir</c>（版本 Mods 目录）或 <c>workshop</c>（工坊 content 目录）。未标注时按 mods_dir 处理。</summary>
+    public string? Source { get; set; }
     /// <summary>About.xml 里自报的工坊 ID。工坊模组的目录名就是 ID，两者不符说明这份是从别处转载/改包来的。</summary>
     public string? PublishedFileId { get; set; }
 }

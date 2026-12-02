@@ -409,7 +409,29 @@ internal static class LoadoutTools
     {
         var r = Root(root);
         var cat = LoadoutCatalog.Build(r, version);
-        var report = ModGuard.BuildShadow(cat);
+        var workshop = WorkshopIndex.Get(r);
+
+        // 顶替分组不能只看版本 Mods 目录：工坊 content 目录里的副本同样会被游戏按 packageId 检索到。
+        // 把两边副本合并去重后再分组，跨目录（工坊 ↔ 本地、两份都在工坊）的撞车才漏不掉。
+        var all = new List<ModMeta>(cat.Mods);
+        var seen = new HashSet<string>(cat.Mods.Select(m => NormalizeDirKey(m.Dir)), StringComparer.OrdinalIgnoreCase);
+        foreach (var w in workshop.Mods)
+        {
+            var meta = LoadoutCatalog.ReadMeta(w.Dir, version);
+            if (!seen.Add(NormalizeDirKey(meta.Dir))) continue;
+            meta.Source = "workshop";
+            all.Add(meta);
+        }
+
+        // 工坊副本 ReadMeta 不读 ModsConfig，这里按启用清单补标；启用状态只影响风险分级，不改分组。
+        foreach (var m in all)
+        {
+            if (m.Active) continue;
+            var idx = cat.ActiveIds.FindIndex(a => string.Equals(a, m.PackageId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) { m.Active = true; m.OrderIndex = idx; }
+        }
+
+        var report = ModGuard.BuildShadow(cat, all);
 
         return Json(new
         {
@@ -434,7 +456,8 @@ internal static class LoadoutTools
                     steam = c.Steam,
                     publishedFileId = c.PublishedFileId,
                     publishedMatchesFolder = c.PublishedMatchesFolder,
-                    name = c.Name
+                    name = c.Name,
+                    source = c.Source
                 }).ToArray()
             }).ToArray(),
             suspicious = report.Suspicious.Take(top).Select(s => new
@@ -547,6 +570,120 @@ internal static class LoadoutTools
         var source = AvVerdictSourceFactory.Default;
         var verdict = source.CheckAsync(filePath, CancellationToken.None).GetAwaiter().GetResult();
         return Json(new { filePath, verdict });
+    }
+
+    [McpServerTool(Name = "av_scan_all", ReadOnly = true, Idempotent = true),
+     Description("批量对模组目录里的代码与可执行文件跑本机杀软判定：遍历所选源（默认本地 Mods + 工坊全部）下每个模组的 DLL/.rimunity/exe/scr/com/pif/msi/cpl，逐个走 av_check 同一套缓存判定。默认 noop_source；RIMWORLD_AV_CHECK=1 才调引擎。串行调用，复用按文件哈希的 7 天本地缓存。引擎检出只是弱线索，不能单独定高危；返回计数与按检出优先排序的明细。")]
+    public static string AvScanAll(
+        [Description("扫描源：all=本地 Mods + 工坊全部（默认）；catalog=仅版本 Mods；workshop=仅工坊；也可直接传目录路径，多个用 ; 分隔")] string source = "all",
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("每个模组最多扫描几个文件，默认 20，防止单个模组卡死整批")] int maxFilesPerMod = 20,
+        [Description("最多返回多少条明细，默认 50")] int top = 50,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var mods = ResolveAvSource(source, r, version);
+        var av = AvVerdictSourceFactory.Default;
+
+        var details = new List<AvDetail>();
+        int detected = 0, clean = 0, unknown = 0, noop = 0, unavailable = 0;
+
+        foreach (var mod in mods)
+        {
+            List<string> files;
+            try { files = EnumerateAvScannable(mod.Dir, maxFilesPerMod); }
+            catch { continue; }
+
+            foreach (var file in files)
+            {
+                AvVerdict? v;
+                try { v = av.CheckAsync(file, CancellationToken.None).GetAwaiter().GetResult(); }
+                catch (Exception e)
+                {
+                    unavailable++;
+                    details.Add(new AvDetail(mod.PackageId, mod.Name, mod.Folder, mod.Source ?? "mods_dir",
+                        Path.GetRelativePath(mod.Dir, file), "error", null, null, e.GetType().Name));
+                    continue;
+                }
+
+                var state = v?.State;
+                var reason = v?.UnavailableReason;
+                if (state == "detected") detected++;
+                else if (state == "clean") clean++;
+                else if (state == "unknown") unknown++;
+                else if (reason == "noop_source") noop++;
+                else unavailable++;
+
+                details.Add(new AvDetail(
+                    mod.PackageId, mod.Name, mod.Folder, mod.Source ?? "mods_dir",
+                    Path.GetRelativePath(mod.Dir, file), state, v?.DetectedCount,
+                    v?.Threats?.Select(t => new { threatName = t.ThreatName, reportExcerpt = t.ReportExcerpt }).ToArray(),
+                    reason));
+            }
+        }
+
+        var ordered = details
+            .OrderByDescending(d => d.State == "detected")
+            .ThenBy(d => d.PackageId)
+            .ToList();
+
+        return Json(new
+        {
+            version,
+            modsScanned = mods.Count,
+            filesScanned = details.Count,
+            counts = new { detected, clean, unknown, noop, unavailable, error = details.Count(d => d.State == "error") },
+            details = ordered.Take(top),
+            note = "引擎命中只是弱线索：混淆器/预加载类模组常被误报。命中只说明引擎匹配上某个形状，不等于恶意；需与离线静态特征（scan_mod / check_shadow / 越界规则）一起看。未开 RIMWORLD_AV_CHECK 时全部为 noop_source。"
+        });
+    }
+
+    private sealed record AvDetail(
+        string PackageId, string ModName, string Folder, string Source,
+        string File, string? State, int? DetectedCount, object? Threats, string? UnavailableReason);
+
+    private static readonly HashSet<string> AvScannableExt = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".rimunity", ".exe", ".scr", ".com", ".pif", ".msi", ".cpl"
+    };
+
+    private static List<string> EnumerateAvScannable(string dir, int maxFiles)
+    {
+        var files = new List<string>();
+        if (!Directory.Exists(dir)) return files;
+        var opts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        foreach (var f in Directory.EnumerateFiles(dir, "*", opts))
+        {
+            if (!AvScannableExt.Contains(Path.GetExtension(f))) continue;
+            files.Add(f);
+            if (files.Count >= maxFiles) break;
+        }
+        return files;
+    }
+
+    private static List<ModMeta> ResolveAvSource(string src, string root, string version)
+    {
+        if (src.Equals("workshop", StringComparison.OrdinalIgnoreCase))
+            return ResolveSource("workshop", root, version);
+        if (src.Equals("catalog", StringComparison.OrdinalIgnoreCase))
+            return ResolveSource("catalog", root, version);
+        if (string.IsNullOrWhiteSpace(src) || src.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            var list = LoadoutCatalog.Build(root, version).Mods.ToList();
+            var seen = new HashSet<string>(list.Select(m => NormalizeDirKey(m.Dir)), StringComparer.OrdinalIgnoreCase);
+            foreach (var w in WorkshopIndex.Get(root).Mods)
+            {
+                var m = LoadoutCatalog.ReadMeta(w.Dir, version);
+                if (seen.Add(NormalizeDirKey(m.Dir))) list.Add(m);
+            }
+            return list;
+        }
+        return ResolveSource(src, root, version);
     }
 
     [McpServerTool(Name = "compat_plan", ReadOnly = true, Idempotent = true),
@@ -785,6 +922,12 @@ internal static class LoadoutTools
             }
         }
         return mods;
+    }
+
+    private static string NormalizeDirKey(string dir)
+    {
+        try { return Path.GetFullPath(dir).TrimEnd('\\').ToLowerInvariant(); }
+        catch { return (dir ?? "").TrimEnd('\\').ToLowerInvariant(); }
     }
 
     private static string Tail(string s, int lines)
