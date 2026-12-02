@@ -34,7 +34,7 @@ Nothing is published until there is a build worth someone's download, and the de
 - `rimworld-mcp-v0.6.0-win-x64.zip` — `6a6b205891db238a6031266d003c84ef87bdb70e72276aa37a1541a19004ee1c` (1.90 MB)
 - `rimworld-mcp-v0.6.0-win-x64-selfcontained.zip` — `4bc60de1492dbd054041b9dd988a2210ac321c09bc7911926e52789267b0fc2d` (98.62 MB)
 
-The workflow now returns only the hash. The published page was left as it is.
+The workflow now returns only the hash. The page body was corrected on 2026-12-02 - text only: both assets were left untouched, and the digests above are the ones still published.
 
 ## [0.5.2] — 2026-12-02
 

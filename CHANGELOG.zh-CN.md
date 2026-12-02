@@ -36,7 +36,7 @@
 - `rimworld-mcp-v0.6.0-win-x64.zip` —— `6a6b205891db238a6031266d003c84ef87bdb70e72276aa37a1541a19004ee1c`（1.90 MB）
 - `rimworld-mcp-v0.6.0-win-x64-selfcontained.zip` —— `4bc60de1492dbd054041b9dd988a2210ac321c09bc7911926e52789267b0fc2d`（98.62 MB）
 
-workflow 现在只返回哈希。已发布的页面没有改动。
+workflow 现在只返回哈希。页面正文已于 2026-12-02 更正——只改文字：两个附件一个字节都没动，页面上现在印的就是上面这两个校验值。
 
 ## [0.5.2] — 2026-12-02
 
