@@ -42,9 +42,20 @@ public static class ModChecks
         {
             files = Directory.EnumerateFiles(modRoot, "*.xml", SearchOption.AllDirectories)
                 .Where(f => !f.Contains(@"\.git\"))
-                .Take(20000);
+                .Take(20000)
+                .ToList();
         }
-        catch { return issues; }
+        catch (Exception ex)
+        {
+            // 枚举失败必须留痕：返回空列表会让调用方以为"这个模组没有 XML 类名问题"
+            issues.Add(new ApiIssue
+            {
+                Severity = "warning",
+                Code = "scan-failed",
+                Message = $"无法枚举 {modRoot} 下的 XML：{ex.GetType().Name}: {ex.Message}"
+            });
+            return issues;
+        }
 
         foreach (var file in files)
         {
@@ -428,8 +439,17 @@ public static class ModChecks
         var dir = Directory.Exists(src) ? src : modRoot;
 
         IEnumerable<string> files;
-        try { files = Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(@"\obj\")); }
-        catch { return issues; }
+        try { files = Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(@"\obj\")).ToList(); }
+        catch (Exception ex)
+        {
+            issues.Add(new ApiIssue
+            {
+                Severity = "warning",
+                Code = "scan-failed",
+                Message = $"无法枚举 {dir} 下的源码：{ex.GetType().Name}: {ex.Message}"
+            });
+            return issues;
+        }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
 

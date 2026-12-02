@@ -461,7 +461,7 @@ public static class BuildTools
         var idx = RefIndex.Build(Root, Path.Combine(Root, ver), ver);
         var targets = types.ToHashSet(StringComparer.Ordinal);
 
-        var (dlls, _) = Audit.Dlls(Root, ver, extraDir, true);
+        var (dlls, _, _) = Audit.Dlls(Root, ver, extraDir, true);
         var dllToMod = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dlls)
         {

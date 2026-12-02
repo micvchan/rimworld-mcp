@@ -68,7 +68,10 @@ public static class Audit
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, JsonSerializer.Serialize(cache));
         }
-        catch { }
+        catch
+        {
+            // 缓存是纯加速手段：写失败只影响下次全量重查，不影响本次结论，故不抛出。
+        }
     }
 
     public static string HashOf(string file)
@@ -97,7 +100,10 @@ public static class Audit
                             return text[(i + 11)..j].Trim();
                     }
                 }
-                catch { }
+                catch
+                {
+                    // About.xml 读不出来属于展示层降级：退回目录名，不阻断扫描，也不算扫描失败。
+                }
                 return "";
             }
             dir = dir.Parent;
@@ -124,7 +130,7 @@ public static class Audit
         return null;
     }
 
-    public static (List<string> Dlls, int Skipped) Dlls(string root, string version, string? extraDir, bool strictVersion)
+    public static (List<string> Dlls, int Skipped, List<string> RootFailures) Dlls(string root, string version, string? extraDir, bool strictVersion)
     {
         var roots = new List<string> { Path.Combine(root, version, "Mods"), Path.Combine(root, "Mods") };
         var local = RimWorldPaths.LocalModsDir;
@@ -133,6 +139,7 @@ public static class Audit
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = new List<string>();
+        var failures = new List<string>();
         var skipped = 0;
 
         foreach (var r in roots.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -148,7 +155,12 @@ public static class Audit
                                     || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase)))
                     .ToList();
             }
-            catch { continue; }
+            catch (Exception ex)
+            {
+                // 整根扫不动必须报出去：静默跳过会让上层误以为这个根下没有模组
+                failures.Add($"{r} -> {ex.GetType().Name}: {ex.Message}");
+                continue;
+            }
 
             foreach (var f in files)
             {
@@ -167,13 +179,13 @@ public static class Audit
                 list.Add(f);
             }
         }
-        return (list.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(), skipped);
+        return (list.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(), skipped, failures);
     }
 
     public static (List<ModResult> Items, int FromCache, int Checked, long Ms, int Skipped) Run(
         string root, string version, string? extraDir, bool deepHarmony = true, bool strictVersion = true)
     {
-        var (dlls, skipped) = Dlls(root, version, extraDir, strictVersion);
+        var (dlls, skipped, rootFailures) = Dlls(root, version, extraDir, strictVersion);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var idx = RefIndex.Build(root, Path.Combine(root, version), version);
         var cachePath = CachePath(root, version);
@@ -181,6 +193,18 @@ public static class Audit
 
         var items = new List<ModResult>();
         int fromCache = 0, checkedCount = 0;
+
+        foreach (var f in rootFailures)
+        {
+            items.Add(new ModResult
+            {
+                Dll = "",
+                Mod = "(scan)",
+                Warnings = 1,
+                ByCode = new Dictionary<string, int> { ["scan-failed"] = 1 },
+                Samples = new List<string> { $"scan-failed: {f}" }
+            });
+        }
         var nextCache = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var dll in dlls)
@@ -198,7 +222,15 @@ public static class Audit
                 size = fi.Length;
                 hash = HashOf(dll);
             }
-            catch { continue; }
+            catch (Exception ex)
+            {
+                // 读不了这个 DLL 就等于这个模组这次没被审计：记为警告，绝不能让它变成"干净"
+                res.Warnings = 1;
+                res.ByCode = new Dictionary<string, int> { ["scan-failed"] = 1 };
+                res.Samples = new List<string> { $"scan-failed: {ex.GetType().Name}: {ex.Message}" };
+                items.Add(res);
+                continue;
+            }
 
             if (cache.TryGetValue(dll, out var hit) && hit.Hash == hash)
             {
@@ -219,9 +251,18 @@ public static class Audit
                     if (deepHarmony)
                         issues.AddRange(ModChecks.CheckHarmonyTargets(dll, idx));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    issues = new List<ApiIssue>();
+                    // 检查器自己崩了不等于没发现问题：这条警告会进 warnings/byCode，避免假清白
+                    issues = new List<ApiIssue>
+                    {
+                        new()
+                        {
+                            Severity = "warning",
+                            Code = "checker-crashed",
+                            Message = $"{ex.GetType().Name}: {ex.Message}"
+                        }
+                    };
                 }
 
                 var deduped = ModChecks.Dedup(issues);
