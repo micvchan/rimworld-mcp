@@ -29,6 +29,13 @@ Nothing is published until there is a build worth someone's download, and the de
 - **Docs say .NET 10**: README (both languages), CONTRIBUTING, getting-started, beginner-guide, the DataServer pairing page and the security note.
 - **The `rimworld-loadout` tool table caught up with the server**: 13 → 18 rows; `workshop_info`, `av_check`, `av_scan_all`, `interop_status` and `set_interop` shipped but were undocumented.
 
+**Archive note (2026-12-02).** The digest cells on the v0.6.0 download page repeat the asset name and size in front of the hash — the packaging helper returned its console line as well as the digest, and the page printed both. The hashes are correct as printed; these are the values to compare against:
+
+- `rimworld-mcp-v0.6.0-win-x64.zip` — `6a6b205891db238a6031266d003c84ef87bdb70e72276aa37a1541a19004ee1c` (1.90 MB)
+- `rimworld-mcp-v0.6.0-win-x64-selfcontained.zip` — `4bc60de1492dbd054041b9dd988a2210ac321c09bc7911926e52789267b0fc2d` (98.62 MB)
+
+The workflow now returns only the hash. The published page was left as it is.
+
 ## [0.5.2] — 2026-12-02
 
 ### Added — workshop copies in shadow groups, and a bulk AV scan

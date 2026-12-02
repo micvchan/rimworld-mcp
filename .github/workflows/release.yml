@@ -121,7 +121,12 @@ jobs:
           function New-Asset([string]$Name, [string]$Path) {
             Compress-Archive -Path "$Path/*" -DestinationPath $Name -CompressionLevel Optimal
             $h = (Get-FileHash $Name -Algorithm SHA256).Hash.ToLowerInvariant()
-            Get-Item $Name | ForEach-Object { "{0} - {1:N2} MB - sha256 {2}" -f $_.Name, ($_.Length / 1MB), $h }
+            # Write-Host, not the pipeline: everything the function emits is
+            # captured by the caller, and v0.6.0 shipped a release page whose
+            # digest cells read "name - size - sha256 <hash> <hash>" because
+            # this line came back along with the hash.
+            $size = (Get-Item $Name).Length / 1MB
+            Write-Host ("{0} - {1:N2} MB - sha256 {2}" -f $Name, $size, $h)
             return $h
           }
           $zip = "rimworld-mcp-$env:TAG-win-x64.zip"

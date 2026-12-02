@@ -31,6 +31,13 @@
 - **文档统一写 .NET 10**：双语 README、CONTRIBUTING、getting-started、beginner-guide、与 DataServer 搭配页、安全说明。
 - **README 的 `rimworld-loadout` 工具表补上了服务端实际有的工具**：13 → 18 行；`workshop_info`、`av_check`、`av_scan_all`、`interop_status`、`set_interop` 早就发了，文档里一直没有。
 
+**Archive note（2026-12-02）。** v0.6.0 下载页的校验值单元格把文件名和体积一起重复在了哈希前面——打包用的函数把它的控制台输出连同 digest 一起返回了，页面两行都印了出来。哈希本身是对的，核对用这两个值：
+
+- `rimworld-mcp-v0.6.0-win-x64.zip` —— `6a6b205891db238a6031266d003c84ef87bdb70e72276aa37a1541a19004ee1c`（1.90 MB）
+- `rimworld-mcp-v0.6.0-win-x64-selfcontained.zip` —— `4bc60de1492dbd054041b9dd988a2210ac321c09bc7911926e52789267b0fc2d`（98.62 MB）
+
+workflow 现在只返回哈希。已发布的页面没有改动。
+
 ## [0.5.2] — 2026-12-02
 
 ### 新增 — 顶替分组并入工坊副本，以及批量 AV 扫描
