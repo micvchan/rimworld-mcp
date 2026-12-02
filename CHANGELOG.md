@@ -20,6 +20,8 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-02
+
 ### Changed — retarget to net10.0, and a download that needs no runtime
 
 - **All three projects now target `net10.0`** (was `net8.0`), and both workflows pin `dotnet-version: '10.0.x'`. The reason is install cost: `RimworldDataServer` is already `net10.0`, so a machine that had installed .NET 10 for it still could not start these three — `runtimeconfig.json` asked for `Microsoft.NETCore.App 8.0.0`, and roll-forward does not cross a major version unless `DOTNET_ROLL_FORWARD=LatestMajor` is set. One runtime line for the whole set. Verified by launching each built server and reading `tools/list`: 5 / 18 / 16 tools.

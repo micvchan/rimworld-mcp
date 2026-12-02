@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-02
+
 ### 变更 — 改用 net10.0，并提供不用装运行时的下载
 
 - **三个工程全部改为 `net10.0`**（原 `net8.0`），两个 workflow 都钉 `dotnet-version: '10.0.x'`。动因是安装成本：`RimworldDataServer` 本来就是 `net10.0`，为它装过 .NET 10 的机器仍然启动不了这三个——`runtimeconfig.json` 要的是 `Microsoft.NETCore.App 8.0.0`，而 roll-forward 默认不跨大版本，除非显式设 `DOTNET_ROLL_FORWARD=LatestMajor`。现在整套只占一条运行时线。验证方式是逐个启动构建好的 server 读 `tools/list`：5 / 18 / 16 个工具。
