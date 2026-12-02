@@ -76,17 +76,28 @@ public sealed class CachedWorkshopSource : IWorkshopSource
 
     public async Task<WorkshopInfo?> GetAsync(string publishedFileId, CancellationToken ct)
     {
-        var path = CachePath(publishedFileId);
-        var cached = ReadCache(path);
+        // 缓存只是加速层：缓存目录不可用或台账读失败时，跳过缓存直扫内层，本次结果也不落缓存。
+        string? path = null;
+        (DateTimeOffset cachedAt, WorkshopInfo? info)? cached = null;
+        try
+        {
+            path = CachePath(publishedFileId);
+            cached = ReadCache(path);
 
-        if (cached is { } c && c.info is { } fresh && IsFresh(c.cachedAt))
-            return fresh;
+            if (cached is { } c && c.info is { } fresh && IsFresh(c.cachedAt))
+                return fresh;
+        }
+        catch
+        {
+            path = null;
+            cached = null;
+        }
 
         var fetched = await _inner.GetAsync(publishedFileId, ct).ConfigureAwait(false);
 
         if (fetched is { UnavailableReason: null })
         {
-            WriteCache(path, fetched);
+            if (path is not null) WriteCache(path, fetched);
             return fetched;
         }
 

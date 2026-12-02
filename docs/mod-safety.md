@@ -63,6 +63,7 @@ If an AV engine is installed locally, it can be asked to scan one file on demand
 - An engine hit lands in its own evidence bucket and **cannot set a high verdict on its own**: obfuscated or preloader mods are flagged falsely all the time. A hit means "the engine matched a shape", not "this is malware".
 - Only a per-file on-demand scan is wired; there is no bulk scan over the whole modlist by default, and no reading of past on-access history or KSN reputation.
 - Verdicts are cached locally by file SHA-256 under `_State/av/<hash>.json` (7-day TTL) so the same file is not scanned again on every call; a changed file has a new hash and is rescanned. The cache holds local verdicts only and is never uploaded.
+- The cache is an accelerator only: if the file cannot be hashed or the ledger is unavailable (isolated/locked file, unwritable cache dir), the layer skips the cache and scans the inner source directly; that failure never bubbles up as a tool error.
 - If no AV / CLI is found, the verdict returns `noop_source` / `cli_not_found` with the other fields empty.
 
 ## Community red flags: coverage matrix

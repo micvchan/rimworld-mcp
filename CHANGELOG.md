@@ -20,6 +20,12 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-02
+
+### Fixed — cache layers degrade instead of throwing
+
+Both cache decorators — `CachedAvVerdictSource` and `CachedWorkshopSource` — now wrap ledger-path resolution and cache reads in a defensive try/catch: if the file cannot be read (isolated/locked, access denied) or the cache directory is unwritable, the layer skips the cache and calls the inner source directly, and that call's result is not cached. Previously a `File.OpenRead`, cache-directory or ledger failure would bubble up past the MCP tool call instead of returning a verdict/info carrying an unavailable reason. Builds remain 0 warnings / 0 errors.
+
 ## [0.5.0] — 2026-12-02
 
 ### Added — verified workshop fields, level/changelog page fallbacks, and an AV verdict cache
@@ -326,7 +332,8 @@ First public release. Three MCP servers, 20 tools.
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0

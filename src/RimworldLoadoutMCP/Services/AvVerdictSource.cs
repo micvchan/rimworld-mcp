@@ -257,14 +257,24 @@ public sealed class CachedAvVerdictSource : IAvVerdictSource
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             return await _inner.CheckAsync(filePath, ct).ConfigureAwait(false);
 
-        var hash = FileHash(filePath);
-        var cachePath = CachePath(hash);
-        var cached = ReadCache(cachePath);
-        if (cached is { } c && !IsStale(c.scannedAt))
-            return c.verdict;
+        // 哈希与缓存台账只是加速层：文件被隔离/锁定、无读取权限，或缓存目录不可用时，
+        // 不能让异常冒泡到 MCP 工具调用。这里降级为直扫内层源，本次结果也不落缓存。
+        string? cachePath = null;
+        try
+        {
+            var hash = FileHash(filePath);
+            cachePath = CachePath(hash);
+            var cached = ReadCache(cachePath);
+            if (cached is { } c && !IsStale(c.scannedAt))
+                return c.verdict;
+        }
+        catch
+        {
+            cachePath = null;
+        }
 
         var verdict = await _inner.CheckAsync(filePath, ct).ConfigureAwait(false);
-        if (verdict is { UnavailableReason: null })
+        if (verdict is { UnavailableReason: null } && cachePath is not null)
             WriteCache(cachePath, verdict);
         return verdict;
     }

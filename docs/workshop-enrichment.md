@@ -43,7 +43,7 @@ API fields are the primary source; HTML scraping fills only the fields the API l
 - **Covered today.** The API fills title, owner, subscriptions, favorites, views, timestamps. The page fallback fills comment state, changelog entry/date counts, and author level. Votes up/down and score stay null (not returned anonymously); the explicit privacy tier stays null.
 - **Two entry points, one enricher.** The same source feeds both an on-demand MCP read tool (`workshop_info`) and a batch step alongside `ModHealthScan.ps1`; the user picks which to use. The batch scanner reads the local workshop cache only — it does not make network calls itself.
 - **Optional key.** A Steam Web API key, if used, is self-applied per user and stored in local config only; there is no central key store. No key falls back to anonymous public reads.
-- **Cache (wired).** Per-id JSON under `_State/workshop/<id>.json`, 24 h TTL, stale-while-revalidate: on a fetch failure an older cached entry is returned marked `stale_revalidate_failed`; transient failures are not written back to the cache.
+- **Cache (wired).** Per-id JSON under `_State/workshop/<id>.json`, 24 h TTL, stale-while-revalidate: on a fetch failure an older cached entry is returned marked `stale_revalidate_failed`; transient failures are not written back to the cache. If the cache directory or ledger is unavailable, the layer skips the cache and calls the inner source directly; that result is not cached.
 - **Isolation.** A fetch or parse error fills `unavailableReason` and leaves the other fields null. The enricher must never throw out to the caller or block an offline scan.
 
 ## How it merges with local evidence

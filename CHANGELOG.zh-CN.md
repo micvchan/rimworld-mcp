@@ -22,6 +22,12 @@
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-02
+
+### 修复 — 缓存层改为降级而非抛异常
+
+两个缓存装饰器 `CachedAvVerdictSource` 与 `CachedWorkshopSource` 都把台账路径解析与缓存读取包进防御性 try/catch：文件读不到（被隔离/锁定、拒绝访问）或缓存目录不可写时，缓存层跳过缓存、直扫内层源，本次结果也不落缓存。此前 `File.OpenRead`、缓存目录或台账失败会穿透到 MCP 工具调用，而不是返回带不可用原因的判定/信息。编译保持 0 警告 / 0 错误。
+
 ## [0.5.0] — 2026-12-02
 
 ### 新增 — 实测工坊字段、等级/更新日志页面兜底、AV 判定本地缓存
@@ -279,7 +285,8 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.2.0...v0.3.0
