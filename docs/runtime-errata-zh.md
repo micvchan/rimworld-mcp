@@ -89,6 +89,28 @@ Exception in Verse.AI.ThinkNode_PrioritySorter TryIssueJobPackage: System.NullRe
 
 修法是用 `JoyGiverDef` 构造（`Activator.CreateInstance`，再赋 `giver.def`）而不是 `new`；同时把 postfix 整个包进 `try/catch`，让热路径上的失败代价是"这次不插队"，而不是"这个小人这次找不到工作"。
 
+## 静态构造只失败一次，就永远失败
+
+WorkTab 的工作表和 Numbers 的数值表都变成了一个空窗口——只剩左上几个小按钮和一条滚动条。日志是这么说的：
+
+```text
+Exception filling window for WorkTab.MainTabWindow_WorkTab:
+  System.TypeInitializationException: The type initializer for 'WorkTab.LabelUtilities' threw an exception.
+  ---> System.ArgumentNullException: Value cannot be null. (Parameter 'method')
+   at HarmonyLib.AccessTools.MethodDelegate[DelegateType](...)
+   at WorkTab.LabelUtilities..cctor()
+   at WorkTab.LabelUtilities.VerticalLabel(...)
+   at WorkTab.PawnColumnWorker_WorkType.DrawVerticalHeader(...)
+```
+
+`LabelUtilities` 的静态构造要反射 Unity 内部的 `GUIClip`，拿一个"裁剪矩形"的委托。这个 build 的 `UnityEngine.GUIClip`（来自 `UnityStubs.dll`）有 `Unclip(Vector2)`、`topmostRect`、`GetTopRect()`，**没有 `visibleRect` 属性**。于是 `PropertyGetter` 返回 null，`MethodDelegate` 抛异常，这个类型在本次会话里就彻底废了——之后每一次访问都抛 `TypeInitializationException`，不是返回错误值，是根本不给机会。类初始化时的一次反射失手，打掉两张表，4046 条日志同源。
+
+修法是保留模组二进制，只把它 cctor 里的字符串字面量 `"visibleRect"` 换成 `"topmostRect"`（Unity 语义里是同一个最外层裁剪矩形，而且 Stub 里确实有）。改发布 DLL 里的一个字符串，比重新编一个第三方模组改动小得多；而这件事 Harmony 补不了——类型已经初始化失败，没有可补的目标了。
+
+之后在同一个存档上实测：工作表正常画出 23 名殖民者和全部竖排工作表头，数值表的预设可以切换并正常出数据，手术表正常绘制；该会话 `TypeInitializationException` = 0。
+
+值得记住的普遍结论只有一句：`TypeInitializationException` 是单向门。读它最里面那层异常，一次修掉；比数它刷了多少条错误有用。
+
 ## 明确不修的部分
 
 - 重复的动画 load ID：作者侧问题，影响观感与载入时间。

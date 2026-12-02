@@ -89,6 +89,28 @@ Read from the bottom up, this looks like a vanilla problem, because the top fram
 
 The repair is to build the giver from its `JoyGiverDef` (`Activator.CreateInstance`, then assign `giver.def`) instead of `new`, and to wrap the postfix body in `try/catch` so a failure on a hot path costs one skipped insertion rather than the pawn's whole job search.
 
+## A static constructor that fails once fails forever
+
+WorkTab's work table and Numbers' overview table both came up as an empty window — only the small header buttons and a scrollbar. The log said:
+
+```text
+Exception filling window for WorkTab.MainTabWindow_WorkTab:
+  System.TypeInitializationException: The type initializer for 'WorkTab.LabelUtilities' threw an exception.
+  ---> System.ArgumentNullException: Value cannot be null. (Parameter 'method')
+   at HarmonyLib.AccessTools.MethodDelegate[DelegateType](...)
+   at WorkTab.LabelUtilities..cctor()
+   at WorkTab.LabelUtilities.VerticalLabel(...)
+   at WorkTab.PawnColumnWorker_WorkType.DrawVerticalHeader(...)
+```
+
+`LabelUtilities`'s static constructor reflects into Unity's internal `GUIClip` to get a delegate for the clip rect. On this build `UnityEngine.GUIClip` (from `UnityStubs.dll`) has `Unclip(Vector2)`, `topmostRect` and `GetTopRect()` — but **no `visibleRect` property**. `PropertyGetter` returns null, `MethodDelegate` throws, and the type is poisoned for the rest of the session: every later touch throws `TypeInitializationException` instead of returning anything. One bad reflection call at class-init time took out two entire tables, 4046 log lines from one root.
+
+The repair kept the mod's binary and swapped the string literal in the cctor from `"visibleRect"` to `"topmostRect"` (the same outermost clip rect in Unity's own semantics, and present in the stubs). Editing one string in the shipped DLL is smaller than rebuilding a third-party mod, and a Harmony patch cannot fix this one: the type already failed to initialise, so there is nothing left to patch.
+
+Verified afterwards on the same save: the work table draws 23 colonists with every vertical work header, the Numbers presets switch and render, the operations table draws. `TypeInitializationException` in that session: 0.
+
+The general lesson is the one worth keeping: a `TypeInitializationException` is a one-way door. Compared with counting the errors it produces, read the innermost exception once and fix that.
+
 ## What is deliberately not fixed here
 
 - The duplicate animation load IDs: author-side, cosmetic plus load time.

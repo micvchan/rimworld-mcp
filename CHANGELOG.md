@@ -20,6 +20,12 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — mod-safety coverage matrix and offline scan signals
+
+`docs/mod-safety.md` / `docs/mod-safety-zh.md` now map the red flags community threads list to the tools that cover them, and mark which need online workshop data. The offline `ModHealthScan.ps1` batch report gains weak naming and text signals: same name under a different packageId, near-identical names, a shared name prefix template, short or duplicated descriptions, placeholder/TODO wording, and a missing author. These add weight only and never set a high level on their own.
+
+Recorded known gap: the `check_fingerprint` ledger tracks DLLs only; tampering with resource files (XML, textures, configs) after the baseline is not yet detected. Workshop-side signals — subscribers, vote ratio, comment flag, author level/privacy, update history, AI-generated covers — stay out of the offline tool by design.
+
 ### Added — runtime errata from two acceptance runs on 628 mods
 
 `docs/runtime-errata.md` / `docs/runtime-errata-zh.md` (wiki `Runtime-Errata` / `Runtime-Errata-zh`) record a full 1.7 acceptance pass as numbers instead of impressions: launch, load a 72 MB save written by 1.6, nine in-game hours at 3×, quit to desktop, twice — clean exits, zero `Application Error` events, zero `InvalidProgramException` / `TypeLoadException`.
@@ -30,6 +36,12 @@ Two of the findings are worth more than the run itself:
 - **244 ERROR lines, one after the load.** Every error landed inside the two seconds of loading; the following seven minutes produced one. About 90 of them are a single animation folder registered once per body type by several race mods — a load-time and memory cost, not a crash source. The page says which signatures deserve attribution and which do not, plus the two failure shapes that cost the most debugging time: a 1.6 transpiler with hard-coded IL offsets taking down an entire method with `InvalidProgramException`, and a Harmony patch on a mod-DLL method that installs cleanly, logs nothing, and is then inlined away.
 
 It also writes down the "not fixing, and here is why" entries, on the principle that a falling error count is not evidence a fix worked — the same scenario behaving correctly is.
+
+### Added — a poisoned static constructor, and why one line of reflection blanks two tables
+
+`docs/runtime-errata.md` / `docs/runtime-errata-zh.md` gained the section that cost the most time to read: WorkTab's work table and Numbers' overview table both came up empty, and the whole of it was one reflection call inside `WorkTab.LabelUtilities`'s static constructor. `AccessTools.PropertyGetter(GUIClip, "visibleRect")` on a Waylith build where `UnityStubs.dll` only exposes `topmostRect` and `GetTopRect()` returns null, `MethodDelegate` throws `ArgumentNullException("method")`, and from that moment the type throws `TypeInitializationException` on every touch — 4046 log lines, one root, two tables, unrecoverable inside the session.
+
+Fixed by swapping that one string literal in the shipped DLL (`visibleRect` → `topmostRect`, the same outermost clip rect in Unity's own semantics) rather than rebuilding a third-party mod, and verified on the same save: 23 colonists with every vertical work header, Numbers presets switching and rendering, the operations table drawing, `TypeInitializationException` = 0 for the session. The page states the transferable rule plainly — a `TypeInitializationException` is a one-way door, so read the innermost exception once instead of counting what it sprays.
 
 ### Added — a tool can step aside when a neighbour does it better
 
