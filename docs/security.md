@@ -15,7 +15,7 @@ These tools read mod files on your machine and report on them. That includes fil
 
 **No network calls at runtime.** Nothing is uploaded, there is no telemetry, and the tools work with Steam and the game closed.
 
-**No XML entity expansion.** Mod XML is parsed with `XDocument.Load`, which on .NET 8 defaults to `DtdProcessing.Prohibit` with a null `XmlResolver`. An XXE payload in a mod's XML cannot read local files through these tools.
+**No XML entity expansion.** Mod XML is parsed with `XDocument.Load`, which on .NET 10 defaults to `DtdProcessing.Prohibit` with a null `XmlResolver`. An XXE payload in a mod's XML cannot read local files through these tools.
 
 ## What can run, and under what conditions
 

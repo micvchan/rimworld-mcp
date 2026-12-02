@@ -80,7 +80,7 @@ Four MCP entries in one client config:
 }
 ```
 
-Different runtimes: DataServer targets .NET 10, this toolkit targets .NET 8. Having both installed is normal and they do not conflict.
+Same runtime: DataServer and this toolkit both target .NET 10, so one runtime install covers both.
 
 ## What this page does not claim
 

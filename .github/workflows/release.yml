@@ -3,8 +3,16 @@ name: release
 # Pushing a v* tag builds the three servers and attaches the merged output to
 # the GitHub Release.
 #
+# Two assets per release, because the install cost differs and pretending it
+# does not is what gets a download closed at the first line:
+#   rimworld-mcp-<tag>-win-x64.zip               framework-dependent, ~2 MB,
+#                                                needs the .NET 10 runtime
+#   rimworld-mcp-<tag>-win-x64-selfcontained.zip one exe per server with the
+#                                                runtime inside, ~100 MB
+# Both are built from the same tag by the same run, so neither can drift.
+#
 # A release that has already been published is treated as immutable: a manual
-# run against an existing tag builds, computes the digest and then *stops*
+# run against an existing tag builds, computes the digests and then *stops*
 # instead of re-uploading. That guard exists because it already went wrong
 # once - v0.3.0 was published at 07:12 and its asset was silently replaced at
 # 08:33 by a verification run, so anyone holding the first zip could no longer
@@ -50,7 +58,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Build the three servers
         shell: pwsh
@@ -71,7 +79,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           $conflict = @()
           foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP')) {
-            $src = Join-Path "src/$p/bin/Release/net8.0" ''
+            $src = Join-Path "src/$p/bin/Release/net10.0" ''
             Get-ChildItem $src -File | ForEach-Object {
               $t = Join-Path $dist $_.Name
               if (Test-Path $t) {
@@ -90,16 +98,40 @@ jobs:
           Get-ChildItem $dist -File | Measure-Object Length -Sum |
             ForEach-Object { "dist: $($_.Count) files, {0:N2} MB" -f ($_.Sum / 1MB) }
 
+      - name: Publish self-contained builds
+        shell: pwsh
+        run: |
+          # The runtime-free asset. Each server is published on its own because
+          # a single-file self-contained build cannot be merged the way the
+          # framework-dependent output can - every copy carries its own runtime,
+          # so three exes in three folders is the only honest layout.
+          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP')) {
+            dotnet publish "src/$p" -c Release -r win-x64 --self-contained true `
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+              -o "dist-selfcontained/$p"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Get-ChildItem dist-selfcontained -Recurse -File | Measure-Object Length -Sum |
+            ForEach-Object { "dist-selfcontained: $($_.Count) files, {0:N1} MB" -f ($_.Sum / 1MB) }
+
       - name: Package
         id: pack
         shell: pwsh
         run: |
+          function New-Asset([string]$Name, [string]$Path) {
+            Compress-Archive -Path "$Path/*" -DestinationPath $Name -CompressionLevel Optimal
+            $h = (Get-FileHash $Name -Algorithm SHA256).Hash.ToLowerInvariant()
+            Get-Item $Name | ForEach-Object { "{0} - {1:N2} MB - sha256 {2}" -f $_.Name, ($_.Length / 1MB), $h }
+            return $h
+          }
           $zip = "rimworld-mcp-$env:TAG-win-x64.zip"
-          Compress-Archive -Path 'dist/*' -DestinationPath $zip -CompressionLevel Optimal
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSc = "rimworld-mcp-$env:TAG-win-x64-selfcontained.zip"
+          $h = New-Asset $zip 'dist'
+          $hSc = New-Asset $zipSc 'dist-selfcontained'
           "asset=$zip" >> $env:GITHUB_OUTPUT
-          "sha256=$hash" >> $env:GITHUB_OUTPUT
-          Get-Item $zip | ForEach-Object { "{0} - {1:N2} MB - sha256 {2}" -f $_.Name, ($_.Length / 1MB), $hash }
+          "sha256=$h" >> $env:GITHUB_OUTPUT
+          "asset_sc=$zipSc" >> $env:GITHUB_OUTPUT
+          "sha256_sc=$hSc" >> $env:GITHUB_OUTPUT
 
       - name: Compose release notes (English + 中文)
         shell: pwsh
@@ -107,18 +139,25 @@ jobs:
           # Notes are generated from the two changelogs, not typed into the
           # release page. One place to edit, both languages on the download page.
           ./tooling/make-release-notes.ps1 -Tag $env:TAG -Root . -OutFile release-notes.md
-          # The digest belongs on the page: without it a reader has no way to
+          # The digests belong on the page: without them a reader has no way to
           # tell whether the zip they hold is the one that was published.
           $asset = '${{ steps.pack.outputs.asset }}'
-          $hash = '${{ steps.pack.outputs.sha256 }}'
+          $sha = '${{ steps.pack.outputs.sha256 }}'
+          $assetSc = '${{ steps.pack.outputs.asset_sc }}'
+          $shaSc = '${{ steps.pack.outputs.sha256_sc }}'
           Add-Content release-notes.md ''
-          Add-Content release-notes.md "**SHA-256** (``$asset``):"
+          Add-Content release-notes.md '## Assets / 附件'
           Add-Content release-notes.md ''
-          Add-Content release-notes.md '```'
-          Add-Content release-notes.md $hash
-          Add-Content release-notes.md '```'
+          Add-Content release-notes.md '| asset | needs | size | sha256 |'
+          Add-Content release-notes.md '| --- | --- | --- | --- |'
+          Add-Content release-notes.md "| ``$asset`` | .NET 10 runtime | ~2 MB | ``$sha`` |"
+          Add-Content release-notes.md "| ``$assetSc`` | nothing | ~100 MB | ``$shaSc`` |"
           Add-Content release-notes.md ''
-          Add-Content release-notes.md "Verify / 校验：``sha256sum $asset`` · PowerShell ``(Get-FileHash $asset -Algorithm SHA256).Hash``"
+          Add-Content release-notes.md 'Framework-dependent / 框架依赖：three stdio MCP servers, needs the .NET 10 runtime.'
+          Add-Content release-notes.md ''
+          Add-Content release-notes.md 'Self-contained / 自带运行时：one folder per server, each holding a single `*Server.exe` with the runtime inside. Unzip, point the client at the exe, no install step.'
+          Add-Content release-notes.md ''
+          Add-Content release-notes.md 'Verify / 校验：`sha256sum <asset>` · PowerShell `(Get-FileHash <asset> -Algorithm SHA256).Hash`'
 
       - name: Inspect what is already published
         id: inspect
@@ -126,80 +165,105 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $asset = '${{ steps.pack.outputs.asset }}'
+          $pairs = @(
+            @{ key = 'asset';    name = '${{ steps.pack.outputs.asset }}' },
+            @{ key = 'asset_sc'; name = '${{ steps.pack.outputs.asset_sc }}' }
+          )
           $json = gh release view $env:TAG --json assets 2>$null
           if ($LASTEXITCODE -ne 0) {
             "release_exists=false" >> $env:GITHUB_OUTPUT
-            "asset_exists=false" >> $env:GITHUB_OUTPUT
-            "published_sha=" >> $env:GITHUB_OUTPUT
+            foreach ($p in $pairs) {
+              "$($p.key)_exists=false" >> $env:GITHUB_OUTPUT
+              "$($p.key)_sha=" >> $env:GITHUB_OUTPUT
+            }
             exit 0
           }
           "release_exists=true" >> $env:GITHUB_OUTPUT
-          $hit = ($json | ConvertFrom-Json).assets | Where-Object { $_.name -eq $asset }
-          if ($hit) {
-            "asset_exists=true" >> $env:GITHUB_OUTPUT
-            $d = $hit.digest -replace '^sha256:', ''
-            "published_sha=$d" >> $env:GITHUB_OUTPUT
-            "GitHub 上已有 $asset，digest sha256:$d，更新于 $($hit.updatedAt)"
-          } else {
-            "asset_exists=false" >> $env:GITHUB_OUTPUT
-            "published_sha=" >> $env:GITHUB_OUTPUT
+          $assets = ($json | ConvertFrom-Json).assets
+          foreach ($p in $pairs) {
+            $hit = $assets | Where-Object { $_.name -eq $p.name }
+            if ($hit) {
+              $d = $hit.digest -replace '^sha256:', ''
+              "$($p.key)_exists=true" >> $env:GITHUB_OUTPUT
+              "$($p.key)_sha=$d" >> $env:GITHUB_OUTPUT
+              "GitHub 上已有 $($p.name)，digest sha256:$d，更新于 $($hit.updatedAt)"
+            } else {
+              "$($p.key)_exists=false" >> $env:GITHUB_OUTPUT
+              "$($p.key)_sha=" >> $env:GITHUB_OUTPUT
+            }
           }
 
       - name: Publish (new release)
         if: steps.inspect.outputs.release_exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.pack.outputs.asset }}
+          files: |
+            ${{ steps.pack.outputs.asset }}
+            ${{ steps.pack.outputs.asset_sc }}
           body_path: release-notes.md
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: false
           fail_on_unmatched_files: true
 
-      - name: Fill in a release that has no asset yet
-        if: steps.inspect.outputs.release_exists == 'true' && steps.inspect.outputs.asset_exists == 'false'
+      - name: Fill in a release that is missing an asset
+        if: steps.inspect.outputs.release_exists == 'true' && (steps.inspect.outputs.asset_exists == 'false' || steps.inspect.outputs.asset_sc_exists == 'false')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload $env:TAG '${{ steps.pack.outputs.asset }}'
+          # Only the missing ones: uploading a name that is already there would
+          # be a silent replacement, which is the thing this workflow forbids.
+          $to = @()
+          if ('${{ steps.inspect.outputs.asset_exists }}' -ne 'true') { $to += '${{ steps.pack.outputs.asset }}' }
+          if ('${{ steps.inspect.outputs.asset_sc_exists }}' -ne 'true') { $to += '${{ steps.pack.outputs.asset_sc }}' }
+          gh release upload $env:TAG $to
           if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release edit $env:TAG --notes-file release-notes.md
-          "已给此前没有 zip 的 release 补上附件（不构成覆盖）" >> $env:GITHUB_STEP_SUMMARY
+          "已给此前缺附件的 release 补上 $($to -join ', ')（不构成覆盖）" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Replace a published asset (explicit)
-        if: inputs.mode == 'replace' && steps.inspect.outputs.asset_exists == 'true'
+      - name: Replace published assets (explicit)
+        if: inputs.mode == 'replace' && (steps.inspect.outputs.asset_exists == 'true' || steps.inspect.outputs.asset_sc_exists == 'true')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload $env:TAG '${{ steps.pack.outputs.asset }}' --clobber
+          $asset = '${{ steps.pack.outputs.asset }}'
+          $sha = '${{ steps.pack.outputs.sha256 }}'
+          $assetSc = '${{ steps.pack.outputs.asset_sc }}'
+          $shaSc = '${{ steps.pack.outputs.sha256_sc }}'
+          $oldSha = '${{ steps.inspect.outputs.asset_sha }}'
+          $oldShaSc = '${{ steps.inspect.outputs.asset_sc_sha }}'
+          gh release upload $env:TAG $asset $assetSc --clobber
           if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release edit $env:TAG --notes-file release-notes.md
           @(
-            "**已按 mode=replace 覆盖已发布附件。**",
-            "",
-            "| | sha256 |",
-            "| --- | --- |",
-            "| 覆盖前 | `${{ steps.inspect.outputs.published_sha }}` |",
-            "| 覆盖后 | `${{ steps.pack.outputs.sha256 }}` |"
+            '**已按 mode=replace 覆盖已发布附件。**',
+            '',
+            '| asset | 覆盖前 sha256 | 覆盖后 sha256 |',
+            '| --- | --- | --- |',
+            "| ``$asset`` | ``$oldSha`` | ``$sha`` |",
+            "| ``$assetSc`` | ``$oldShaSc`` | ``$shaSc`` |"
           ) >> $env:GITHUB_STEP_SUMMARY
 
       - name: Keep the published build immutable
-        if: inputs.mode != 'replace' && steps.inspect.outputs.asset_exists == 'true'
+        if: inputs.mode != 'replace' && (steps.inspect.outputs.asset_exists == 'true' || steps.inspect.outputs.asset_sc_exists == 'true')
         shell: pwsh
         run: |
           # 默认路径：构建、算好 digest，然后什么都不覆盖。
           # 真要换掉已发布的 zip 就显式传 mode=replace - 覆盖会让下载过的人对不上校验值。
+          $asset = '${{ steps.pack.outputs.asset }}'
+          $sha = '${{ steps.pack.outputs.sha256 }}'
+          $assetSc = '${{ steps.pack.outputs.asset_sc }}'
+          $shaSc = '${{ steps.pack.outputs.sha256_sc }}'
+          $oldSha = '${{ steps.inspect.outputs.asset_sha }}'
+          $oldShaSc = '${{ steps.inspect.outputs.asset_sc_sha }}'
           @(
-            "**已发布的附件没有被改动。**",
-            "",
-            "| | sha256 |",
-            "| --- | --- |",
-            "| 已发布 | `${{ steps.inspect.outputs.published_sha }}` |",
-            "| 本次构建 | `${{ steps.pack.outputs.sha256 }}` |",
-            "",
-            "两者不同只说明这次构建产物和当初发布时不一样（工具链漂移很正常）。要覆盖请重新运行并选 `mode=replace`。"
+            '**已发布的附件没有被改动。**',
+            '',
+            '| asset | 已发布 sha256 | 本次构建 sha256 |',
+            '| --- | --- | --- |',
+            "| ``$asset`` | ``$oldSha`` | ``$sha`` |",
+            "| ``$assetSc`` | ``$oldShaSc`` | ``$shaSc`` |",
+            '',
+            '两者不同只说明这次构建产物和当初发布时不一样（工具链漂移很正常）。要覆盖请重新运行并选 `mode=replace`。'
           ) >> $env:GITHUB_STEP_SUMMARY
-
-

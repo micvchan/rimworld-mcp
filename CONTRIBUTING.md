@@ -12,7 +12,7 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-.NET 8 SDK. Windows, because the path resolution assumes the Steam layout and the game's install structure.
+.NET 10 SDK. Windows, because the path resolution assumes the Steam layout and the game's install structure.
 
 There is no test project. Verification means pointing a tool at a real install and reading the output — which is also why bug reports carrying a real log are worth more than one saying "it does not work".
 

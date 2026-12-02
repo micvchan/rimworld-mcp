@@ -80,7 +80,7 @@ get_def_data            { defName: "..." }
 }
 ```
 
-运行时不同：DataServer 针对 .NET 10，这套工具针对 .NET 8。两个都装着是正常的，互不冲突。
+运行时相同：DataServer 与这套工具都针对 .NET 10，装一次运行时两边都能跑。
 
 ## 这页不作的主张
 

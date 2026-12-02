@@ -22,7 +22,7 @@ Nothing runs inside RimWorld itself; these tools only read files on your disk.
 ## Before you start
 
 - Windows, with RimWorld 1.6 and/or 1.7 installed legitimately.
-- The .NET 8 SDK installed (the build step needs the SDK; a runtime alone is not enough).
+- The .NET 10 SDK installed (the build step needs the SDK; a runtime alone is not enough).
 - Your RimWorld folders sit under one root, for example `E:\RimWorld`, with `1.6` / `1.7` inside it.
 - An AI client that supports MCP — the assistant you talk to can connect to these servers.
 

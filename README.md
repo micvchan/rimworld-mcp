@@ -22,7 +22,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | server | what it does | tools |
 | --- | --- | --- |
 | `rimworld-log` | Collapses a 100k-line log into attributable error signatures and names the mod behind each one | 5 |
-| `rimworld-loadout` | Mod list, load-order health check, packageId collision and content-change checks, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding | 13 |
+| `rimworld-loadout` | Mod list, load-order health check, packageId collision and content-change checks, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding, local AV and workshop lookups, MCP interop | 18 |
 | `rimworld-build` | Builds mods, statically verifies DLL/XML references against the target version, batch-audits a whole install, traces errors back to owners, scans for suspicious files and scripts, starts and smoke-tests the game, scaffolds new mods | 16 |
 
 They are independent — install only what you need. They share the same path conventions (below) and the same `_State` cache directory.
@@ -30,9 +30,18 @@ They are independent — install only what you need. They share the same path co
 ## Requirements
 
 - Windows (the tools rely on Steam's layout and the game's install structure)
-- .NET 8 SDK
+- .NET 10 SDK
 - RimWorld 1.6 and/or 1.7, legitimately owned
 - Game directories laid out as `<RIMWORLD_ROOT>\1.6` and `<RIMWORLD_ROOT>\1.7`
+
+### Runtime
+
+The servers target `net10.0`, and there are two ways to get them running — the only difference is what you download:
+
+- **Framework-dependent** — `rimworld-mcp-<tag>-win-x64.zip`, ~2 MB. Unzip and run, but the machine needs the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0). One install, then it is out of the way.
+- **Self-contained** — `rimworld-mcp-<tag>-win-x64-selfcontained.zip`, ~100 MB. One `*Server.exe` per server with the runtime inside; unzip, point the client at the exe, install nothing. Three folders, because a bundled runtime is not shared between them.
+
+Building from source needs the .NET 10 **SDK**; a framework-dependent release needs only the runtime.
 
 ## Quick start
 
@@ -88,11 +97,16 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `save_baseline` | record a "known to load" baseline and refresh the content-fingerprint ledger; requires explicit confirmation that the save actually loaded |
 | `check_shadow` | find packageId collisions, including the copies you never enabled, plus workshop-id mismatches that mark a repackaged mod |
 | `check_fingerprint` | compare current mod DLLs against the state you verified: `changed` / `shadow` / `repackaged` / `gone` |
+| `workshop_info` | fetch public workshop metadata by `publishedFileId` — title, author, subscriptions, votes, views, timestamps. Offline returns `noop_source`; `RIMWORLD_WORKSHOP_ONLINE=1` goes online. Metadata is a lead, never a verdict |
+| `av_check` | one read-only scan of a single file through the local AV engine (Kaspersky `avp.com`, fixed `/i0`): report only, never disinfected or deleted. Off by default, `RIMWORLD_AV_CHECK=1` enables it; an engine hit is a lead, not a high verdict |
+| `av_scan_all` | run the same cached verdict over every DLL / executable in the selected mods, serially, reusing the 7-day per-hash cache; returns counts and hits-first detail |
 | `compat_plan` | grade every mod for the target version: ready / DLL clean / XML only / needs testing / broken |
 | `compat_pack` | build an upgraded copy of an old mod under `_Compat/<ver>/` — the original is never touched |
 | `save_upgrade` | migrate an old save: rewrite `gameVersion`, rebind legacy `packageId`s, back up, verify by re-reading |
 | `save_format` | decide how a `.rws` is stored (zstd / gzip / zip / plain XML), name the active mod responsible, and state what happens when someone without it opens the file |
 | `save_plain` | decompress a save into a plain-text copy you can hand to a player without the compression mod; the original is untouched and the output is re-read to prove it |
+| `interop_status` | who owns what across the RimWorld MCPs: ten capabilities, the tools each side carries, and which of yours have stepped aside per `_State/mcp-interop.json` (those disappear from `tools/list`). Read this before answering "which MCP should do this" |
+| `set_interop` | register or withdraw that handoff: `shadow` = tools comma-separated, `by` = provider (e.g. `ToumanLin/RimArcho`), `reason` = why it fits better; `unshadow` restores. Writes `_State/mcp-interop.json`, effective immediately. Requires `confirm=true` |
 
 ### rimworld-build
 
@@ -195,7 +209,7 @@ The split is worth stating because neither tool list makes it obvious:
 - **This toolkit owns the failure** — logs, load-order health, compile and static API verification, saves, suspicious files. None of that is in its scope: it has no log tools, does not compile, does not read saves.
 - **The handoff that matters** — its queries default to active content, so a Def defined by a *disabled* mod looks exactly like a Def that does not exist. `diagnose` separates those two cases and tells you to re-query with `includeInactive=true`, instead of writing a patch for something that is merely switched off.
 
-Different runtimes, no conflict: .NET 10 to build it, .NET 8 here.
+Same runtime on both sides now: this toolkit and DataServer both target `net10.0`, so one .NET 10 runtime covers the pair.
 
 Full split, the coexistence caveats (`_Compat`, `sort_apply`, cache keys) and a four-entry client config: **[Pairing with RimworldDataServer](docs/rimworlddataserver.md)**.
 

@@ -15,7 +15,7 @@ title: 安全模型
 
 **运行时不联网。** 不上传，没有遥测，工具在 Steam 和游戏都关着的时候照样能用。
 
-**不做 XML 实体展开。** 模组 XML 用 `XDocument.Load` 解析，在 .NET 8 下默认 `DtdProcessing.Prohibit`、`XmlResolver` 为空。模组 XML 里的 XXE payload 没法通过这些工具读本地文件。
+**不做 XML 实体展开。** 模组 XML 用 `XDocument.Load` 解析，在 .NET 10 下默认 `DtdProcessing.Prohibit`、`XmlResolver` 为空。模组 XML 里的 XXE payload 没法通过这些工具读本地文件。
 
 ## 会执行的东西，以及条件
 

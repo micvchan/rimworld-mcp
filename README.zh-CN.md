@@ -22,7 +22,7 @@
 | server | 解决什么 | 工具数 |
 | --- | --- | --- |
 | `rimworld-log` | 几万行日志聚合成一条条可归因的错误，直接告诉你是哪个模组 | 5 |
-| `rimworld-loadout` | 模组清单、加载顺序体检、packageId 撞车与内容变动检查、排序试跑、存档与清单是否匹配、1.6 模组移植到 1.7、存档编码判定与明文导出 | 13 |
+| `rimworld-loadout` | 模组清单、加载顺序体检、packageId 撞车与内容变动检查、排序试跑、存档与清单是否匹配、1.6 模组移植到 1.7、存档编码判定与明文导出、本机杀软与工坊查询、MCP 互操作 | 18 |
 | `rimworld-build` | 编译模组、静态检查 DLL/XML 引用在目标版本是否还存在、整机批量审计、跨工具归因、扫描可疑文件与脚本、启动并冒烟测试游戏、生成新模组骨架 | 16 |
 
 三个 server 互相独立，可以只装一个。它们共享同一套路径约定（见下），也共享 `_State` 下的缓存目录。
@@ -30,9 +30,18 @@
 ## 要求
 
 - Windows（工具大量依赖 Steam 目录结构与游戏安装布局）
-- .NET 8 SDK
+- .NET 10 SDK
 - 正版 RimWorld，1.6 或 1.7
 - 1.6 / 1.7 两套游戏目录，约定为 `<RIMWORLD_ROOT>\1.6`、`<RIMWORLD_ROOT>\1.7`
+
+### 运行时
+
+三个服务都编译到 `net10.0`，两种拿到可运行版本的方式，差别只在下载体积：
+
+- **框架依赖** —— `rimworld-mcp-<tag>-win-x64.zip`，约 2 MB。解压即用，但机器上要有 [.NET 10 运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。装一次，之后不用再管。
+- **自带运行时** —— `rimworld-mcp-<tag>-win-x64-selfcontained.zip`，约 100 MB。每个服务一个 `*Server.exe`，运行时打包在里面；解压后把客户端指向 exe 即可，不需要安装任何东西。分三个文件夹，因为打包进去的运行时无法在服务之间共用。
+
+从源码构建要的是 .NET 10 **SDK**；跑框架依赖版本只需要运行时。
 
 ## 快速开始
 
@@ -88,11 +97,16 @@ dotnet build -c Release src/RimworldBuildMCP
 | `save_baseline` | 更新「已验证可载入」的基线，并顺手刷新内容指纹台账；必须显式确认存档能载入 |
 | `check_shadow` | 查 packageId 撞车——包括你从没启用的那份副本，外加能标记「转载改包」的工坊 ID 不符 |
 | `check_fingerprint` | 拿当前 DLL 和验证过的状态比：`changed` / `shadow` / `repackaged` / `gone` |
+| `workshop_info` | 按工坊 `publishedFileId` 取公开元数据：标题、作者、订阅数、好评/差评、浏览量、创建/更新时间。默认离线返回 `noop_source`，设 `RIMWORLD_WORKSHOP_ONLINE=1` 才联网。元数据只是线索，不能单独定高危 |
+| `av_check` | 调本机杀软（Kaspersky `avp.com`，固定 `/i0`）对单个文件做一次只读扫描：只报告，不解毒、不删除。默认关闭，`RIMWORLD_AV_CHECK=1` 才调；引擎检出是弱线索，不能单独定高危 |
+| `av_scan_all` | 对所选模组目录里的每个 DLL / 可执行文件串行跑同一套缓存判定，复用按文件哈希的 7 天缓存；返回计数与按检出优先排序的明细 |
 | `compat_plan` | 按目标版本给每个模组分级：已支持 / DLL 干净 / 纯 XML / 要实测 / 升不了 |
 | `compat_pack` | 在 `_Compat/<ver>/` 下生成升级副本，原模组一个字节都不动 |
 | `save_upgrade` | 旧存档迁移：改 `gameVersion`、重绑老 `packageId`、备份、回读校验 |
 | `save_format` | 判定存档编码（zstd / gzip / zip / 明文 XML），指出哪个已启用模组在压缩它，以及发给没装那个模组的人会怎样 |
-| `save_plain` | 把压缩存档解出成明文副本给我发出去；原存档不动，写完回读首字节确认 |
+| `save_plain` | 把存档解压成纯文本副本，交给没装压缩模组的玩家也能读；原文件不动，输出会再读一遍作为证明 |
+| `interop_status` | 看这套 MCP 与邻居的分工：十项能力各由谁负责，以及哪些工具已按 `_State/mcp-interop.json` 让位（让位的不会出现在 `tools/list`）。回答「这活该用哪个 MCP」先看它 |
+| `set_interop` | 登记或撤销让位：`shadow` 传工具名（逗号分隔），`by` 写提供方（如 `ToumanLin/RimArcho`），`reason` 写为什么它更合适；`unshadow` 恢复。写入 `_State/mcp-interop.json`，立即生效。必须 `confirm=true` |
 
 ### rimworld-build
 
@@ -193,7 +207,7 @@ RimArcho 是另一套模组管理 CLI，自带 MCP server。这里没有改它�
 - **故障归这边**——日志、加载顺序健康度、编译与 API 静态校验、存档、可疑文件。这些都不在它的范围内：它没有日志工具，不编译，也不读存档。
 - **最值钱的一次交接**——它的查询默认只含启用中的内容，所以由**未启用**模组定义的 Def，看起来和"这个 Def 不存在"一模一样。`diagnose` 能把两种情况分开，并提示改用 `includeInactive=true` 重新查，而不是为一个只是被关掉的东西写补丁。
 
-运行时不同、互不冲突：它是 .NET 10，这里是 .NET 8。
+运行时已统一：这套工具和 DataServer 都是 `net10.0`，装一次 .NET 10 运行时两边都能跑。
 
 完整分工、共存注意点（`_Compat`、`sort_apply`、缓存键）和四条目客户端配置：**[与 RimworldDataServer 搭配使用](docs/rimworlddataserver-zh.md)**。
 

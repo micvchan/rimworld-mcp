@@ -20,6 +20,13 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Changed — retarget to net10.0, and a download that needs no runtime
+
+- **All three projects now target `net10.0`** (was `net8.0`), and both workflows pin `dotnet-version: '10.0.x'`. The reason is install cost: `RimworldDataServer` is already `net10.0`, so a machine that had installed .NET 10 for it still could not start these three — `runtimeconfig.json` asked for `Microsoft.NETCore.App 8.0.0`, and roll-forward does not cross a major version unless `DOTNET_ROLL_FORWARD=LatestMajor` is set. One runtime line for the whole set. Verified by launching each built server and reading `tools/list`: 5 / 18 / 16 tools.
+- **Releases now carry two assets.** `-win-x64.zip` stays framework-dependent (~2 MB, needs the .NET 10 runtime); `-win-x64-selfcontained.zip` holds one single-file `*Server.exe` per server with the runtime inside (~100 MB). Both come from the same tag in the same run. The immutability guard tracks both names, so a manual run against a published tag still overwrites nothing and reports each digest separately.
+- **Docs say .NET 10**: README (both languages), CONTRIBUTING, getting-started, beginner-guide, the DataServer pairing page and the security note.
+- **The `rimworld-loadout` tool table caught up with the server**: 13 → 18 rows; `workshop_info`, `av_check`, `av_scan_all`, `interop_status` and `set_interop` shipped but were undocumented.
+
 ## [0.5.2] — 2026-12-02
 
 ### Added — workshop copies in shadow groups, and a bulk AV scan

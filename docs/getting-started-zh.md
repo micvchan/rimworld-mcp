@@ -35,7 +35,7 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-三个都是独立的 `net8.0` 控制台程序，输出在各自的 `bin\Release\net8.0\`。
+三个都是独立的 `net10.0` 控制台程序，输出在各自的 `bin\Release\net10.0\`。
 
 ## 3. 配置
 

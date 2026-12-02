@@ -35,7 +35,7 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-All three are standalone `net8.0` console apps; output lands in each project's `bin\Release\net8.0\`.
+All three are standalone `net10.0` console apps; output lands in each project's `bin\Release\net10.0\`.
 
 ## 3. Configure
 
