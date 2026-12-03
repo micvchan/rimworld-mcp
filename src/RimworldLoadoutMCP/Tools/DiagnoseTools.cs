@@ -319,7 +319,8 @@ internal static class DiagnoseTools
     {
         var r = Root(root);
         var sw = Stopwatch.StartNew();
-        var logPath = ResolveSuspectLog(r, version, path);
+        var resolved = ResolveSuspectLogEx(r, version, path);
+        var logPath = resolved?.Path;
         if (logPath == null)
             return Json(new { error = "log_not_found", message = $"没找到日志：{path ?? "(自动)"}。先跑一次游戏，或用 list_logs 看有哪些。" });
 
@@ -534,11 +535,57 @@ internal static class DiagnoseTools
             })
             .ToList();
 
+        // 栈里自带的 Harmony 标注（"- POSTFIX 模组: 目标 <- 补丁方法"）：这是日志里最硬的证据，
+        // 比补丁表反推、甚至比 RimArcho 的 roles 都直接——它说的是「这条栈里确实有这个补丁」
+        var annMods = new Dictionary<string, (HashSet<string> Kinds, Dictionary<string, int> Targets, HashSet<int> Sigs)>(StringComparer.OrdinalIgnoreCase);
+        for (var si = 0; si < sigs.Count; si++)
+        {
+            foreach (var a in sigs[si].Annotated)
+            {
+                if (!annMods.TryGetValue(a.Mod, out var st))
+                    st = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, int>(StringComparer.Ordinal), new HashSet<int>());
+                st.Kinds.Add(a.Kind);
+                st.Targets[a.Target] = st.Targets.GetValueOrDefault(a.Target) + 1;
+                st.Sigs.Add(si);
+                annMods[a.Mod] = st;
+            }
+        }
+
+        var annotated = annMods
+            .OrderByDescending(kv => kv.Value.Sigs.Count)
+            .ThenByDescending(kv => kv.Value.Targets.Values.Sum())
+            .Take(Math.Clamp(top, 1, 50))
+            .Select(kv => new
+            {
+                mod = kv.Key,
+                signatures = kv.Value.Sigs.Count,
+                patches = kv.Value.Targets.Values.Sum(),
+                kinds = kv.Value.Kinds.OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                targets = kv.Value.Targets.OrderByDescending(t => t.Value).Take(5)
+                    .Select(t => new { target = t.Key, count = t.Value }).ToList()
+            })
+            .ToList();
+
+        // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来
+        var topErrors = sigs
+            .GroupBy(s => s.Head, StringComparer.Ordinal)
+            .Select(g => new { head = g.Key, count = g.Count(), exception = g.Any(x => x.IsException) })
+            .OrderByDescending(x => x.exception)
+            .ThenByDescending(x => x.count)
+            .Take(Math.Min(5, Math.Max(1, top)))
+            .ToList();
+
         var next = new List<string>();
         var topPatcher = attribution.FirstOrDefault(a => a.asPatch > 0);
         var topStacker = attribution.OrderByDescending(a => a.asStack).FirstOrDefault(a => a.asStack > 0);
         if (sigs.Count == 0)
             next.Add("这份日志里没有报错：要么一切正常，要么读错了文件（用 list_logs 确认哪份是最新的）。");
+        else if (annotated.Count > 0)
+        {
+            var a0 = annotated[0];
+            next.Add($"日志栈里直接就写着补丁：{a0.mod} 在 {a0.targets[0].target} 上做了 {string.Join("/", a0.kinds)}（{a0.signatures} 条报错里出现过）。先停它跑一次，或换它上一个版本再看——这比按补丁重叠猜更接近真相。");
+            next.Add("标注只说明「这条栈里确实有这个补丁」，证明它参与了这条路，不证明它写错了；停掉之后报错消失，才算定案。");
+        }
         else if (topPatcher != null)
         {
             next.Add($"日志把 {topPatcher.mod} 标成了补丁方（{topPatcher.asPatch} 条报错的栈里出现过它补的方法）：先查它有没有新版本、有没有和别的模组抢同一处补丁；这只说明「它补的地方正好在栈上」，不等于它一定写错。");
@@ -546,7 +593,9 @@ internal static class DiagnoseTools
                 next.Add($"栈里最常出现的是 {topStacker.mod}（{topStacker.asStack} 条），它是「被补的对象」还是「路过」还需要用 patch_overlap 看一眼。");
         }
         else if (suspectDtos.Count == 0)
-            next.Add("报错栈里没有落在「被两个以上模组补过」的方法上：更可能是单个模组的自身 bug、缺 Def 或贴图，改用 log_summary 看归因、check_assets 查缺图。");
+            next.Add(topErrors.Count > 0
+                ? $"报错栈里没有落在「被两个以上模组补过」的方法上，那几条报错说的是：{string.Join("；", topErrors.Take(2).Select(h => $"{Brief(h.head)}（{h.count} 条）"))}——更像单个模组的自身 bug 或缺 Def/贴图，按这两句里的类型名和程序集名直接找模组，或用 log_summary / check_assets。"
+                : "报错栈里没有落在「被两个以上模组补过」的方法上：更可能是单个模组的自身 bug、缺 Def 或贴图，改用 log_summary 看归因、check_assets 查缺图。");
         else
         {
             var names = modRollup.Take(2).Select(m => m.mod).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
@@ -562,6 +611,7 @@ internal static class DiagnoseTools
                 path = logPath,
                 bytes = info.Length,
                 modified = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                source = resolved?.Source,
                 lines = lines.Count,
                 format = lines.Any(x => x.TrimStart().StartsWith("{", StringComparison.Ordinal)) ? "json-lines" : "text"
             },
@@ -570,10 +620,14 @@ internal static class DiagnoseTools
             framesPatched = matchedFrames,
             suspects = suspectDtos,
             mods = modRollup,
+            annotated,
             attribution,
+            topErrors,
             pairs,
             verdict = sigs.Count == 0
                 ? "日志里没有报错"
+                : annotated.Count > 0
+                    ? $"日志栈里直接标了补丁：{string.Join("、", annotated.Take(3).Select(a => a.mod))}；最常见的是 {annotated[0].mod} 在 {annotated[0].targets[0].target} 上的 {string.Join("/", annotated[0].kinds)}"
                 : topPatcher != null
                     ? $"{topPatcher.mod} 在 {topPatcher.asPatch} 条报错里被标成补丁方，栈里最常出现的是 {topStacker?.mod ?? "（未标注）"}"
                     : topStacker != null
@@ -583,7 +637,7 @@ internal static class DiagnoseTools
                             : $"{suspectDtos.Count} 个方法既出现在报错栈里、又被多个模组补过；最可能是 {suspectDtos[0].target} 这一处",
             next,
             elapsedMs = sw.ElapsedMilliseconds,
-            note = $"读的是 {Path.GetFileName(logPath)}，解析了 {sigs.Count} 条报错、{totalFrames} 个非引擎栈帧，其中 {matchedFrames} 个能在补丁表里找到；{attrMods.Count} 个模组在日志里被直接标注。attribution 是日志自己的归因（最可信），suspects 是从补丁重叠反推的候选（只是线索），两者不一致时以 attribution 为准。"
+            note = $"读的是 {Path.GetFileName(logPath)}，解析了 {sigs.Count} 条报错、{totalFrames} 个非引擎栈帧，其中 {matchedFrames} 个能在补丁表里找到；{attrMods.Count} 个模组在日志里被直接标注，{annotated.Count} 个模组的补丁在栈里被点名。可信度：annotated（栈里明写）> attribution（RimArcho 的 roles）> suspects（按补丁重叠反推）。"
         });
     }
 
@@ -723,10 +777,39 @@ internal static class DiagnoseTools
         public bool IsException;   // 真的抛异常（而不是加载期警告），警告的栈参考价值低
         public List<Frame> Frames = new();
         public List<(string ModId, string Role)> Related = new();   // 日志自己标的：哪个模组在补（patch）、哪个模组在栈里（stack）
+        public List<(string Kind, string Mod, string Target, string Patch)> Annotated = new();   // 栈里带的 Harmony 标注：- POSTFIX 模组: 目标 <- 补丁方法
     }
 
+    private static (string Kind, string Mod, string Target, string Patch)? ParseHarmonyAnnotation(string line)
+    {
+        // "- POSTFIX RunAndGun: Verse.AI.JobDriver.SetupToils <- Void RunAndGun.Harmony.JobDriver_SetupToils:Postfix(...)"
+        var body = line.Length > 2 ? line.Substring(2).Trim() : "";
+        var kindEnd = body.IndexOf(' ');
+        if (kindEnd <= 0) return null;
+        var kind = body.Substring(0, kindEnd);
+        var rest = body.Substring(kindEnd + 1).Trim();
+
+        var colon = rest.IndexOf(": ", StringComparison.Ordinal);
+        if (colon <= 0) return null;
+        var mod = rest.Substring(0, colon).Trim();
+        rest = rest.Substring(colon + 2).Trim();
+
+        var arrow = rest.IndexOf("<-", StringComparison.Ordinal);
+        var target = (arrow > 0 ? rest.Substring(0, arrow) : rest).Trim();
+        var patch = arrow > 0 ? rest.Substring(arrow + 2).Trim() : "";
+        if (mod.Length == 0 || target.Length == 0) return null;
+        // 补在 Harmony 自己、日志器上的标注每条栈都会带，属于基础设施，不是这条报错的嫌疑人
+        if (target.StartsWith("HarmonyLib.", StringComparison.Ordinal) || target.StartsWith("Verse.Log", StringComparison.Ordinal)) return null;
+        return (kind, mod, target, patch);
+    }
+    private static string Brief(string s, int max = 70) =>
+        s.Length <= max ? s : s.Substring(0, max).TrimEnd() + "…";
     private static bool IsEngineFrame(string type) =>
-        type.StartsWith("UnityEngine.", StringComparison.Ordinal)
+        // 日志器自己、错误恢复包装、Harmony 基础设施：每条栈都会出现，永远不该当嫌疑点
+        type.StartsWith("Verse.Log", StringComparison.Ordinal)
+        || type == "Verse.AI.JobUtility"
+        || type.StartsWith("HarmonyLib.", StringComparison.Ordinal)
+        || type.StartsWith("UnityEngine.", StringComparison.Ordinal)
         || type.StartsWith("UnityEditor.", StringComparison.Ordinal)
         || type.StartsWith("System.", StringComparison.Ordinal)
         || type.StartsWith("Mono.", StringComparison.Ordinal)
@@ -757,6 +840,15 @@ internal static class DiagnoseTools
                 if (cur == null || cur.Frames.Count >= 25) continue;
                 var f = ParseFrame(t);
                 if (f != null) cur.Frames.Add(f);
+                continue;
+            }
+
+            // 栈里的 Harmony 标注：- POSTFIX 模组: 目标方法 <- 补丁方法(...)
+            if (t.StartsWith("- PREFIX ", StringComparison.Ordinal) || t.StartsWith("- POSTFIX ", StringComparison.Ordinal)
+                || t.StartsWith("- TRANSPILER ", StringComparison.Ordinal) || t.StartsWith("- FINALIZER ", StringComparison.Ordinal))
+            {
+                var ann = ParseHarmonyAnnotation(t);
+                if (ann != null && cur != null) cur.Annotated.Add(ann.Value);
                 continue;
             }
 
@@ -836,10 +928,16 @@ internal static class DiagnoseTools
 
     private static string CleanHead(string t)
     {
-        var s = t;
+        var s = t.Trim();
+        // 时间戳 + 级别 + [Tag]：Unity 的 Player.log 和自建日志都带，去掉才能把同一条报错归到一组
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{4}-\d{2}-\d{2}[ T][\d:.,]+\s+(ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\s*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[[^\]]{1,40}\]\s*", "");
         // RimDoctor / 自建日志的时间与级别前缀
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{1,2}:\d{2}:\d{2}\s+\[[IWED]\]\s+\S*\s*", "");
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[(ERROR|Error|WARN|Warning)\]\s*", "");
+        // 内层异常的箭头：同一条报错的两种写法，归到一组
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^(--->|=>|-- >)\s*", "");
+        s = s.Trim();
         return s.Length <= 160 ? s : s.Substring(0, 160);
     }
 
@@ -867,32 +965,54 @@ internal static class DiagnoseTools
         return s.Trim();
     }
 
-    private static string? ResolveSuspectLog(string root, string version, string? path)
+    private static string? ResolveSuspectLog(string root, string version, string? path) =>
+        ResolveSuspectLogEx(root, version, path)?.Path;
+
+    /// <summary>
+    /// 按来源优先级挑日志，同级再按修改时间：ArchoMonitor（结构化、带 roles）→ Player.log（Unity 原文，带
+    /// Harmony 标注）→ ArchoMonitor-prev → RimDoctor 会话日志（是摘要，不是原文）。空文件跳过：游戏刚重启时
+    /// ArchoMonitor.log 会被截成 0 字节，那时候按时间挑会挑到一个空壳。
+    /// </summary>
+    private static (string Path, string Source)? ResolveSuspectLogEx(string root, string version, string? path)
     {
-        if (!string.IsNullOrWhiteSpace(path)) return File.Exists(path) ? Path.GetFullPath(path) : null;
+        if (!string.IsNullOrWhiteSpace(path))
+            return File.Exists(path) ? (Path.GetFullPath(path), "custom") : null;
 
         var saveData = Path.Combine(root, version + "-SaveData");
-        var candidates = new List<string>();
-        var player = Path.Combine(saveData, "Player.log");
-        if (File.Exists(player)) candidates.Add(player);
-        foreach (var name in new[] { "ArchoMonitor.log", "ArchoMonitor-prev.log" })
+        var picks = new List<(string Path, int Rank)>();
+        void Consider(string p, int rank)
         {
-            var p = Path.Combine(saveData, name);
-            if (File.Exists(p)) candidates.Add(p);
+            var fi = new FileInfo(p);
+            if (fi.Exists && fi.Length > 0) picks.Add((fi.FullName, rank));
         }
+
+        Consider(Path.Combine(saveData, "ArchoMonitor.log"), 0);
+        Consider(Path.Combine(saveData, "Player.log"), 1);
+        Consider(Path.GetFullPath(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "..", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios", "Player.log")), 1);
+        Consider(Path.Combine(saveData, "ArchoMonitor-prev.log"), 2);
+
         var rdDir = Path.Combine(saveData, "RimDoctor", "Logs");
         if (Directory.Exists(rdDir))
         {
             var rd = Directory.EnumerateFiles(rdDir, "*.log")
                 .Select(p => new FileInfo(p)).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
-            if (rd != null) candidates.Add(rd.FullName);
+            if (rd != null) picks.Add((rd.FullName, 3));
         }
-        var unity = Path.GetFullPath(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "..", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios", "Player.log"));
-        if (File.Exists(unity)) candidates.Add(unity);
 
-        return candidates.OrderByDescending(p => new FileInfo(p).LastWriteTimeUtc).FirstOrDefault();
+        if (picks.Count == 0) return null;
+        var best = picks.OrderBy(x => x.Rank)
+                        .ThenByDescending(x => new FileInfo(x.Path).LastWriteTimeUtc)
+                        .First();
+        var source = best.Rank switch
+        {
+            0 => "archo",
+            1 => "player",
+            2 => "archo-prev",
+            _ => "rimdoctor"
+        };
+        return (best.Path, source);
     }
 
     private static (object Section, string? Next, int MissingCount)? CheckLatestSave(string r, string version, LoadoutCatalog cat)

@@ -29,6 +29,18 @@
 - **`emit_client_config`**（loadout）——生成三个服务的 `mcpServers` 片段，`RIMWORLD_ROOT` 填好，按运行中的服务逐级往上找 exe（源码检出时三个 `bin/Release` 都能找到），并说明各客户端该贴到哪。只出文本，不写任何客户端配置。
 - **`report_bundle`**（log，6 个工具）——把一次分析合成可直接粘贴的 Markdown：整体统计、高频签名（带指向模组与置信度）、可疑模组表、排好序的下一步。就是为「把日志贴出去求人看」这个场景做的。只读。
 
+### 变更 — `suspect` 拿两份真实崩溃日志重测了一遍
+
+第一版是在「全是加载期噪声」的日志上调的，问题一上真实 `Player.log` 就露了：榜首是 `Verse.Log.Error`，因为每条崩溃栈都是先打日志，而日志器又被好几个模组补过。由此改了三处：
+
+- **日志器与基础设施帧一律排除**——`Verse.Log*`、`Verse.AI.JobUtility`（错误恢复的包装方法）、`HarmonyLib.*`。崩溃栈最上面那几帧是报信的人，不是嫌疑人。
+- **栈里的 Harmony 标注当成一等证据**。有些日志带 `- POSTFIX RunAndGun: Verse.AI.JobDriver.SetupToils <- ...` 这种行，现在解析成 `annotated`（模组、类型、目标、命中数），优先级高于其他一切，包括 RimArcho 的 `roles`。补在 `HarmonyLib.*` 或 `Verse.Log*` 上的标注直接丢掉——补在日志器上的补丁每条栈都有，说明不了任何事。
+- **`topErrors` 原样列出前几条报错头**，顺手剥掉 `2026-12-03 17:43:54.301 ERROR [Verse]` 这种前缀，重复的自然并成一条。没有重叠时不再只说「没有候选」，而是把报错念出来——`TypeLoadException` 里那句 `AlentuonsInterfaceDock` 就是这么被读出来的。
+
+两份真实日志，都来自这台机器：
+
+- `Player-prev.log`（12,486 行）：判定 `Achtung` 在 `Verse.AI.JobDriver.TryActuallyStartNextToil` 上（FINALIZER/PREFIX），外加 `RunAndGun` 与 `YokaiVillage` 在 `Verse.AI.JobDriver.SetupToils` 上的 POSTFIX——正好是 `HaulAIUtility.IsInHaulableInventory` 那个 NullReference 底下压着的那一对。13 条签名，3.0 秒。
+- `Player.log`（11,075 行）：没有标注、也没有重叠；判定是「不是补丁重叠问题」，`topErrors` 念出 `System.TypeLoadException: Could not load type 'Alentuon.InterfaceDock.IDockPanel'` ×2、`ReflectionTypeLoadException ... LeaveItToPros`，以及 `TeamBuilders` 因为缺参数 `c` 跳过补丁。对这份日志来说，这就是诚实的答案。
 ### 新增 — `doctor`，以及一个能直接发给「没装 .NET 的人」的包
 
 - **`doctor`**（loadout，25 个工具）——第一次用先跑的自检。报告：`RIMWORLD_ROOT` 解析到哪、`<根>\<版本>\Data` 与 `Mods` 在不在、认出多少个模组、来自哪个源（`mods_dir` / `workshop`）、有几个 `.rws` 和最新的是哪个、`suspect` 会读哪份日志、最后写入时间、`_State` 能不能写、手上这个 exe 是自包含单文件还是框架依赖版。返回 `ok` / `warn` / `fail` 和排好序的 `next`；除一个写完立刻删掉的探针文件外不写任何东西。本机实测 84 ms，除了一条它本来就该说出来的事实——源码构建仍然需要 .NET 10——全部通过。

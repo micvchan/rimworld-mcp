@@ -27,6 +27,18 @@ Nothing is published until there is a build worth someone's download, and the de
 - **`emit_client_config`** (loadout) — emits the `mcpServers` snippet for the three servers with `RIMWORLD_ROOT` filled in, locating each exe by walking up from the running server (so a source checkout finds all three `bin/Release` copies), and says where each client wants it pasted. Text only; it never writes a client config.
 - **`report_bundle`** (log, 6 tools) — folds one analysis into paste-ready Markdown: totals, top signatures with mod attribution and confidence, suspect-mod table, ordered next steps. Built for the "post the log and ask for help" case. Read-only.
 
+### Changed — `suspect` measured against two real crash logs
+
+The first version was tuned on a log that was all load-time noise, and it showed: on a real `Player.log` its top suspect was `Verse.Log.Error`, because every crash stack starts by logging the error and several mods patch the logger. Three fixes came out of that:
+
+- **Logger and infrastructure frames are excluded** — `Verse.Log*`, `Verse.AI.JobUtility` (the error-recovery wrapper) and `HarmonyLib.*`. A crash stack's first frames are the messenger, not the suspect.
+- **Harmony annotations inside the stack are read as first-class evidence.** Some logs carry lines like `- POSTFIX RunAndGun: Verse.AI.JobDriver.SetupToils <- ...`. Those are returned as `annotated` (mod, kind, target, hit count) and outrank everything else, including RimArcho's `roles`. Annotations that target `HarmonyLib.*` or `Verse.Log*` are dropped, because a patch on the logger is in every stack and means nothing.
+- **`topErrors` repeats the first error heads verbatim**, with the `2026-12-03 17:43:54.301 ERROR [Verse]` prefix stripped so duplicates collapse. When nothing overlaps, the tool now quotes the errors instead of only saying "no candidates" — which is how a `TypeLoadException` naming `AlentuonsInterfaceDock` gets read out loud.
+
+Two real logs, both from this install:
+
+- `Player-prev.log` (12,486 lines): verdict `Achtung` on `Verse.AI.JobDriver.TryActuallyStartNextToil` (FINALIZER/PREFIX), plus `RunAndGun` and `YokaiVillage` POSTFIX on `Verse.AI.JobDriver.SetupToils` — which is exactly the pair sitting under the `HaulAIUtility.IsInHaulableInventory` NullReference. 13 signatures, 3.0 s.
+- `Player.log` (11,075 lines): no annotation, nothing overlapping; verdict is "not a patch-overlap problem", and `topErrors` reads `System.TypeLoadException: Could not load type 'Alentuon.InterfaceDock.IDockPanel'` ×2, `ReflectionTypeLoadException ... LeaveItToPros`, and a `TeamBuilders` patch skipping because parameter `c` is missing. That is the honest answer for that log.
 ### Added — `doctor`, and a build you can hand to someone who does not have .NET
 
 - **`doctor`** (loadout, 25 tools) — the first-run self-check. Reports where `RIMWORLD_ROOT` resolved to, whether `<root>\<version>\Data` and `Mods` exist, how many mods were catalogued and from which source (`mods_dir` / `workshop`), how many `.rws` files there are and which is newest, which log `suspect` would read and when it was last written, whether `_State` is writable, and whether the running exe is a self-contained single file or a framework-dependent build. Returns `ok` / `warn` / `fail` plus an ordered `next`; nothing is written except a probe file that is deleted immediately. 84 ms on this install, where every check passes except the one it exists to say out loud: the source build still needs .NET 10.
