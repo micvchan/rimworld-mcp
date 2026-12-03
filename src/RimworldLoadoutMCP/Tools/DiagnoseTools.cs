@@ -397,13 +397,14 @@ internal static class DiagnoseTools
     // ────────────────────────────── 存档 Def 审计 ──────────────────────────────
 
     [McpServerTool(Name = "save_defs", ReadOnly = true, Idempotent = true),
-     Description("核对存档里的 Def 引用：把 .rws 中每一处 <def>X</def> 和当前启用配置（Core / DLC / 启用模组的 Defs 与 Patches）里出现过的 defName 对账，列出存档要用、现在却没有定义的项，并回头查这些定义是不是待在某个「存档里列了、但你没启用」的模组里。适合「读档报 Could not find Def / 东西变红字 / 建筑消失」。只读存档与 XML，不加载游戏程序集、不改存档。")]
+     Description("核对存档里的 Def 引用：把 .rws 中每一处 <def>X</def> 和当前启用配置（Core / DLC / 启用模组的 Defs 与 Patches）里出现过的 defName 对账，列出存档要用、现在却没有定义的项，并回头查这些定义是不是待在某个「存档里列了、但你没启用」的模组里；还是模组在代码里 new 出来的（去启用模组 DLL 的字节里找这个名字，找到就标出来源模组）。适合「读档报 Could not find Def / 东西变红字 / 建筑消失」。只读存档、XML 与 DLL 字节，不加载游戏程序集、不改存档。")]
     public static string SaveDefsAudit(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("存档绝对路径；不传则取该版本 Saves 目录下最新的一份")] string? path = null,
         [Description("最多列多少条缺失项，默认 25")] int top = 25,
         [Description("只看名字包含该字符串的缺失项（不区分大小写）")] string? filter = null,
         [Description("是否到未启用模组里找定义归属，默认 true；关掉会快一些但只说「没定义」")] bool searchDisabled = true,
+        [Description("是否去启用模组的 DLL 里找这些 defName 常量，用来判定「模组代码生成」，默认 true")] bool checkCode = true,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -464,8 +465,30 @@ internal static class DiagnoseTools
             return null;
         }
 
+        // 命名族解释不了的那些，再去启用模组的 DLL 字符串里找：defName 如果作为常量出现在某个程序集里，
+        // 基本就是那个模组在代码里 new 出来的（XML 里当然搜不到）。
+        var codeHits = new Dictionary<string, string>(StringComparer.Ordinal);
+        var codeDlls = 0;
+        if (checkCode)
+        {
+            var orphans = missing.Where(m => Generated(m.DefName) == null && m.Owner.Length == 0)
+                .Select(m => m.DefName).ToList();
+            if (orphans.Count > 0)
+            {
+                var dlls = ActiveDlls(cat, version);
+                codeDlls = dlls.Count;
+                codeHits = HarmonyMap.FindInMods(
+                    dlls.Select(d => (d.Dll, string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name)).ToList(),
+                    orphans);
+            }
+        }
+
         var generated = missing.Count(m => Generated(m.DefName) != null);
-        var unexplained = missing.Count - attributed - generated;
+        var codeGeneratedMods = missing.Count(m => Generated(m.DefName) == null && codeHits.ContainsKey(m.DefName));
+        var unexplained = missing.Count - attributed - generated - codeGeneratedMods;
+
+        string? KindOf(SaveDefEntry m) =>
+            Generated(m.DefName) ?? (codeHits.TryGetValue(m.DefName, out var who) ? $"模组代码生成（{who}）" : null);
 
         var ranked = missing.OrderByDescending(m => m.Count).ThenBy(m => m.DefName, StringComparer.Ordinal).ToList();
 
@@ -482,7 +505,9 @@ internal static class DiagnoseTools
             missing = missing.Count,
             missingRefs = missing.Sum(x => x.Count),
             attributedToDisabledMods = attributed,
-            codeGenerated = generated,
+            codeGenerated = generated + codeGeneratedMods,
+            codeGeneratedInMods = codeGeneratedMods,
+            codeDlls,
             unexplained,
             top = ranked.Take(top).Select(m => new
             {
@@ -490,16 +515,16 @@ internal static class DiagnoseTools
                 count = m.Count,
                 owner = m.Owner.Length > 0 ? m.Owner : null,
                 ownerPackageId = m.Owner.Length > 0 ? m.OwnerPackageId : null,
-                kind = Generated(m.DefName)
+                kind = KindOf(m)
             }).ToList(),
             elapsedMs = sw.ElapsedMilliseconds,
             verdict = unexplained == 0
                 ? attributed == 0
-                    ? "存档引用的 Def 都能解释：有定义的都有，剩下的都是游戏代码生成的蓝图/框架/资质"
+                    ? "存档引用的 Def 都能解释：有定义的都有，剩下的都是代码生成的（游戏或模组）"
                     : $"{missing.Count} 个 def 没有定义，但都能对到「已安装但没启用」的模组"
                 : $"{unexplained} 个 def 既没有定义、也不在已安装的模组里：读档时会报 Could not find Def，通常表现为红字、对象消失或空引用",
             note = orphan > 0
-                ? "noDefinitionAnywhere 里有一部分是游戏在代码里生成的 def（Blueprint_xx / Frame_xx 由 ThingDef 生成，Aptitude* 由技能生成），XML 里本来就没有，属正常；真正要处理的是 attributedToDisabledMods 那批——把对应模组启用回来即可。"
+                ? "判定顺序：先看是不是游戏在代码里生成的（Blueprint_ / Frame_ / Corpse_ / Meat_ / Aptitude / Techprint_ / ChemicalDependency_ / AddictionImmune_），再去启用模组 DLL 的字符串里找（找到就标成「模组代码生成」，说明是那个模组 new 出来的），最后才落到 unexplained。"
                 : "缺失项全部指向「已安装但没启用」的模组：把对应模组启用回来即可。"
         });
     }
@@ -507,7 +532,7 @@ internal static class DiagnoseTools
     // ────────────────────────────── Harmony 重叠 ──────────────────────────────
 
     [McpServerTool(Name = "patch_overlap", ReadOnly = true, Idempotent = true),
-     Description("查 Harmony 补丁重叠：从启用模组的 DLL 元数据里读出所有 [HarmonyPatch] 目标（不加载、不执行程序集），按「补的是同一个方法」聚合，列出被两个及以上模组同时补的方法，并标出补丁类型（prefix / postfix / transpiler）。多人补同一处是「装完就崩、单独装没事」的常见来源。只读 DLL，第一次扫会慢一些，结果按文件哈希缓存。")]
+     Description("查 Harmony 补丁重叠：从启用模组的 DLL 里读出补丁目标——[HarmonyPatch] 特性是精确读的；代码里手写 harmony.Patch(...) 的，靠扫方法体里的 ldtoken 反推，标成 manual（字节级扫描，不是完整 IL 解码，可能漏也可能多）。按「补的是同一个方法」聚合，列出被两个及以上模组同时补的方法，并标出补丁类型（prefix / postfix / transpiler / manual）。多人补同一处是「装完就崩、单独装没事」的常见来源。只读 DLL，第一次扫会慢一些，结果按文件哈希缓存。")]
     public static string PatchOverlap(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("只看目标名包含该字符串的项，例如 \"Verse.Pawn\" 或 \"Tick\"")] string? target = null,
@@ -521,32 +546,12 @@ internal static class DiagnoseTools
         var cat = LoadoutCatalog.Build(r, version);
         var cacheDir = Path.Combine(LoadoutCatalog.StateDir(r), "harmony");
 
-        string[] otherVersions = { "1.4", "1.5", "1.6", "1.7" };
-        var dlls = new List<(string Dll, ModMeta Mod)>();
-        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var m in cat.Mods)
-        {
-            if (!m.Active || string.IsNullOrWhiteSpace(m.Dir) || !Directory.Exists(m.Dir)) continue;
-            // Mods 下的 junction 和工坊原件是同一个物理目录，按真实路径去重，别把同一份 DLL 数两遍。
-            if (!seenDirs.Add(ModGuard.RealKey(m.Dir))) continue;
-            try
-            {
-                foreach (var f in ModDlls(m.Dir))
-                {
-                    // 只取该版本要加载的那份：别的版本目录里的 DLL 运行时不会被加载。
-                    var seg = "\\" + f.Replace('/', '\\');
-                    if (otherVersions.Any(v => v != version && seg.Contains("\\" + v + "\\", StringComparison.OrdinalIgnoreCase)))
-                        continue;
-                    dlls.Add((f, m));
-                }
-            }
-            catch { }
-        }
+        var dlls = ActiveDlls(cat, version);
 
         var byTarget = new Dictionary<string, Dictionary<string, (ModMeta Mod, int Patches, HashSet<string> Kinds)>>(StringComparer.Ordinal);
         var scanned = 0;
 
-        var patchByDll = HarmonyMap.Batch(dlls.Select(d => d.Dll).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), cacheDir, version);
+        var patchByDll = HarmonyMap.Batch(dlls.Select(d => d.Dll).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), cacheDir, version + "-v3");
         foreach (var item in dlls)
         {
             if (!patchByDll.TryGetValue(item.Dll, out var entries) || entries.Count == 0) continue;
@@ -593,6 +598,7 @@ internal static class DiagnoseTools
             .ToList();
 
         var hot = groups.Count(g => g.modCount >= 3);
+        var manualTargets = groups.Count(g => g.mods.Any(m => m.kinds.Contains("manual")));
 
         return Json(new
         {
@@ -603,13 +609,89 @@ internal static class DiagnoseTools
             patches = byTarget.Values.Sum(v => v.Values.Sum(x => x.Patches)),
             overlapTargets = groups.Count,
             hotTargets = hot,
+            manualTargets,
             groups = groups.Take(top).ToList(),
             elapsedMs = sw.ElapsedMilliseconds,
             verdict = groups.Count == 0
                 ? "没有两个以上模组补同一个方法"
                 : $"{groups.Count} 个方法被多个模组同时补，其中 {hot} 个有 3 个以上模组；同一处补丁越多，装起来越容易出现「单独装没事、一起装就崩」",
-            note = "只认特性写法（[HarmonyPatch]）；代码里手写 harmony.Patch(...) 的目标读不到。transpiler 之间、两个 prefix 都返回 false 才是真冲突，重叠本身只是风险信号，要定位具体冲突仍需按模组二分。"
+            note = "特性写法（[HarmonyPatch]）优先；没有特性的、在代码里手写 harmony.Patch(...) 的，靠 IL 里的 ldtoken 找目标，标成 manual——这条是字节级扫描，不是完整 IL 解码，可能漏也可能多。transpiler 之间、两个 prefix 都返回 false 才是真冲突，重叠本身只是风险信号，定位具体冲突仍需按模组二分。"
         });
+    }
+
+    /// <summary>
+    /// 当前启用配置下游戏真正会加载的 DLL：按真实路径去重（Mods 下的 junction 与工坊原件是同一份），
+    /// 只取目标版本那一份（别的版本目录运行时不加载），并跳过贴图 / 音频 / 语言包 / 构建产物目录。
+    /// </summary>
+    private static List<(string Dll, ModMeta Mod)> ActiveDlls(LoadoutCatalog cat, string version)
+    {
+        var dlls = new List<(string Dll, ModMeta Mod)>();
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in cat.Mods)
+        {
+            if (!m.Active || string.IsNullOrWhiteSpace(m.Dir) || !Directory.Exists(m.Dir)) continue;
+            if (!seenDirs.Add(ModGuard.RealKey(m.Dir))) continue;
+            try
+            {
+                // 到底哪些子目录会被加载：有 LoadFolders.xml 就按它给当前版本列的子目录来，
+                // 没有就按老规矩——根目录 + 当前版本目录，别的版本目录是旧版本遗留，不算。
+                var allowed = AllowedSections(m, version);
+                foreach (var f in ModDlls(m.Dir))
+                {
+                    var rel = Path.GetRelativePath(m.Dir, f).Replace('/', '\\');
+                    var drop = false;
+                    foreach (var part in rel.Split('\\'))
+                    {
+                        if (part == version || !IsVersionDir(part)) continue;
+                        // 别的版本目录：只有 LoadFolders 明确给当前版本列了这个目录，才认为会被加载。
+                        if (allowed != null && allowed.Any(a => a == part || a.StartsWith(part + "\\", StringComparison.OrdinalIgnoreCase)))
+                            continue;
+                        drop = true;
+                        break;
+                    }
+                    if (drop) continue;
+                    dlls.Add((f, m));
+                }
+            }
+            catch { }
+        }
+        return dlls;
+    }
+
+    /// <summary>
+    /// LoadFolders.xml 里给当前版本列的子目录（相对模组根）。没有 LoadFolders.xml 或没写当前版本条目时返回 null，
+    /// 表示「按老式版本目录规则猜」——宁可多算，也不要把真在用的 DLL 漏掉。
+    /// </summary>
+    private static List<string>? AllowedSections(ModMeta m, string version)
+    {
+        var lf = Path.Combine(m.Dir, "LoadFolders.xml");
+        if (!File.Exists(lf)) return null;
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Load(lf);
+            var el = doc.Root?.Elements().FirstOrDefault(e =>
+                string.Equals(e.Name.LocalName, "v" + version, StringComparison.OrdinalIgnoreCase));
+            if (el == null) return null;
+            var list = el.Elements()
+                .Select(e => e.Name.LocalName.Replace('/', '\\').Trim().TrimEnd('\\'))
+                .Where(s => s.Length > 0 && s != ".")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return list.Count == 0 ? null : list;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>目录名是不是版本号（1.3 / 1.7 / v1.6 这种），用来判断它属于哪个游戏版本。</summary>
+    private static bool IsVersionDir(string name)
+    {
+        if (name.Length > 0 && (name[0] == 'v' || name[0] == 'V')) name = name[1..];
+        if (name.Length < 3 || name.Length > 4) return false;
+        var dot = name.IndexOf('.');
+        if (dot < 1 || dot > 2 || name.Length - dot - 1 != 1) return false;
+        foreach (var c in name)
+            if (c != '.' && (c < '0' || c > '9')) return false;
+        return true;
     }
 
     /// <summary>

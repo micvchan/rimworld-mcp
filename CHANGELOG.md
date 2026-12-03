@@ -49,6 +49,18 @@ Nothing is published until there is a build worth someone's download, and the de
 
 - The per-DLL cache wrote one small JSON per assembly and then re-opened all of them on every run: 7.6 s of `patch_overlap` was mostly directory walking and file opens, not metadata. It is now one `_State/loadout/harmony/index-<version>.json`, keyed by a signature over every `path|size|mtime`, and the mod walk skips `Textures` / `Sounds` / `Languages` / `Defs` / `Patches` / `Source` / `obj` / `.git`. 8.7 s → 3.8 s cold, 3.0 s warm; DLL count 1,403 → 1,133 because `Source/*/bin` and `obj` leftovers are never loaded by the game.
 
+### Fixed — the two blind spots `save_defs` and `patch_overlap` used to admit
+
+- **`save_defs` now attributes defs a mod creates in code.** When a missing `defName` is neither explained by the naming families the game uses nor found in a disabled mod, it is searched for in the bytes of every DLL the current config actually loads — as a UTF-16 literal (what the compiler puts in `#US`) and as a UTF-8 constant (what a `const string` ends up as in `#Blob`). A hit is reported as `模组代码生成（<mod>）` with the mod name and removed from `unexplained`; new fields `codeGeneratedInMods` and `codeDlls` say how many were attributed and how many DLLs were read. Word boundaries are checked, so `BB_Bunk` does not match `BB_BunkBedTripleGuest2`. On the 1.7 save: 469 DLLs read in ~1.6 s, nothing attributed — `BB_BunkBedTripleGuest` really is in no installed assembly, so the one orphan stays an orphan, which is the honest answer.
+- **`patch_overlap` now sees patches written by hand.** `harmony.Patch(...)` calls carry no attribute, so the target is recovered from IL: assemblies that do not reference Harmony's `Patch` / `PatchAll` / `CreateClassProcessor` are skipped outright (that is the cheap filter that keeps the pass affordable), then only methods that actually call one of them have their `ldtoken` operands resolved to `Type.Member`. Those entries are marked `manual` and merged into the attribute-based entry for the same target when there is one. It is a byte-level scan, not a full IL decode, so the note in the output says so; new field `manualTargets` counts the overlap groups that contain at least one `manual` entry (5 here, e.g. `RimWorld.ForbidUtility.IsForbidden`, which carries both a transpiler attribute and a hand-written patch).
+- Attribute entries are no longer merged with each other by target: two prefixes from one mod on one method are two entries, as before. Only `manual` folds in.
+
+### Corrected — the DLL census counted every per-version copy
+
+- Both tools picked up DLLs from `1.1` … `1.6` folders next to the `1.7` one (the old filter only knew `1.4`–`1.7`, and matched against absolute paths that contain the game root `E:\RimWorld\1.7`, so it could not tell a version folder from the root). Mods that ship one assembly per game version — HugsLib, Achtung, RangeFinder — were counted several times over.
+- The loader is now resolved the way the game does it: if the mod has `LoadFolders.xml`, only the folders listed for the current version are read (plus the root); otherwise the root and the current version folder. Version folders are recognised with or without a `v` prefix. Result: 469 loaded DLLs instead of 1,133, of which 244 carry patches (52 %, same ratio as before — the reduction is version copies, not coverage).
+- Corrected 1.7 numbers: **469 DLLs → 244 with patches → 1,946 targets → 2,836 patch entries; 372 methods patched by 2+ mods, 132 by 3+**. Top: `Verse.Pawn.GetGizmos` (13 mods), `Verse.Pawn.Kill` (12), `Verse.Game.FinalizeInit` (10). Cold run 2.7 s, 2.4 s cached.
+
 ## [0.6.0] — 2026-12-02
 
 ### Changed — retarget to net10.0, and a download that needs no runtime

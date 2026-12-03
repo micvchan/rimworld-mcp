@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -97,6 +99,78 @@ public static class HarmonyMap
         public List<HarmonyEntry>? Entries { get; set; }
     }
 
+    // ── 在模组 DLL 里找字符串：用来判断某个 def 是不是模组在代码里起的名字 ──
+
+    /// <summary>
+    /// 在若干 DLL 的原始字节里找这些名字，返回「名字 → 出处（模组名）」。
+    /// 用于判定：存档里缺的 def 是不是某个模组在代码里起的名——XML 里搜不到，但名字作为字符串/常量还在 DLL 里。
+    /// 同时查 UTF-16LE 和 UTF-8 两种编码：字面量在 #US 堆里是 UTF-16，const 常量在 #Blob 里是 UTF-8。
+    /// </summary>
+    public static Dictionary<string, string> FindInMods(IReadOnlyList<(string Dll, string Label)> dlls, IReadOnlyCollection<string> needles)
+    {
+        var pending = new HashSet<string>(needles, StringComparer.Ordinal);
+        var found = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (dll, label) in dlls)
+        {
+            if (pending.Count == 0) break;
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(dll); }
+            catch { continue; }
+
+            foreach (var n in pending.ToList())
+            {
+                if (!ContainsName(bytes, n)) continue;
+                found[n] = label;
+                pending.Remove(n);
+            }
+        }
+        return found;
+    }
+
+    private static bool ContainsName(byte[] bytes, string name)
+    {
+        if (name.Length < 3) return false;
+        return FindBytes(bytes, Encoding.Unicode.GetBytes(name), 2)
+            || FindBytes(bytes, Encoding.UTF8.GetBytes(name), 1);
+    }
+
+    /// <summary>字节级子串查找，命中后看前后是不是标识符字符，免得 BB_Bunk 命中 BB_BunkBedTripleGuest2。</summary>
+    private static bool FindBytes(byte[] hay, byte[] needle, int stride)
+    {
+        if (needle.Length == 0 || hay.Length < needle.Length) return false;
+        var first = needle[0];
+        var limit = hay.Length - needle.Length;
+        for (var i = 0; i <= limit; i++)
+        {
+            if (hay[i] != first) continue;
+            var ok = true;
+            for (var j = 1; j < needle.Length; j++)
+            {
+                if (hay[i + j] == needle[j]) continue;
+                ok = false;
+                break;
+            }
+            if (!ok) continue;
+            if (HasNameCharBefore(hay, i, stride) || HasNameCharAfter(hay, i + needle.Length, stride)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    // UTF-16LE 下一个字符占 2 字节（低字节在前，ASCII 字符高字节是 0）。
+    private static bool HasNameCharBefore(byte[] hay, int i, int stride) =>
+        stride == 2
+            ? i >= 2 && hay[i - 2] == 0 && IsNameChar(hay[i - 1])
+            : i >= 1 && IsNameChar(hay[i - 1]);
+
+    private static bool HasNameCharAfter(byte[] hay, int i, int stride) =>
+        stride == 2
+            ? i + 1 < hay.Length && hay[i] == 0 && IsNameChar(hay[i + 1])
+            : i < hay.Length && IsNameChar(hay[i]);
+
+    private static bool IsNameChar(byte b) =>
+        (b >= (byte)'a' && b <= (byte)'z') || (b >= (byte)'A' && b <= (byte)'Z')
+        || (b >= (byte)'0' && b <= (byte)'9') || b == (byte)'_';
 
     private static List<HarmonyEntry> Extract(string dll)
     {
@@ -174,9 +248,119 @@ public static class HarmonyMap
                 foreach (var m in members.Distinct(StringComparer.Ordinal))
                     res.Add(new HarmonyEntry { Target = $"{declType}.{m}", Kinds = kinds.ToList() });
             }
+
+            // ── 代码里手写的 harmony.Patch(...)：特性里看不到，只能进 IL ──
+            // 先看这个程序集有没有引用 Harmony 的 Patch / PatchAll，没有就整份跳过，大部分 DLL 在这里被筛掉。
+            var patchTokens = new HashSet<int>();
+            foreach (var mrh in md.MemberReferences)
+            {
+                var mr = md.GetMemberReference(mrh);
+                var nm = md.GetString(mr.Name);
+                if (nm != "Patch" && nm != "PatchAll" && nm != "CreateClassProcessor") continue;
+                var parent = ParentName(md, mr);
+                if (parent == null || !parent.Contains("Harmony", StringComparison.Ordinal)) continue;
+                patchTokens.Add(MetadataTokens.GetToken(mrh));
+            }
+
+            if (patchTokens.Count > 0)
+            {
+                foreach (var mh in md.MethodDefinitions)
+                {
+                    var mdef = md.GetMethodDefinition(mh);
+                    if (mdef.RelativeVirtualAddress == 0) continue;
+
+                    byte[]? il;
+                    try { il = pe.GetMethodBody(mdef.RelativeVirtualAddress).GetILBytes(); }
+                    catch { continue; }
+                    if (il == null || il.Length < 6) continue;
+
+                    var callsPatch = false;
+                    for (var i = 0; i + 4 < il.Length; i++)
+                    {
+                        if (il[i] != 0x28 && il[i] != 0x6F) continue;   // call / callvirt
+                        if (patchTokens.Contains(BitConverter.ToInt32(il, i + 1))) { callsPatch = true; break; }
+                    }
+                    if (!callsPatch) continue;
+
+                    // 同一个方法体里出现的 ldtoken 就是这个补丁的目标。这不是完整 IL 解码，
+                    // 只是按操作码边界找 4 字节 token，所以标成 manual，和特性读到的那批分开看。
+                    for (var i = 0; i + 4 < il.Length; i++)
+                    {
+                        if (il[i] != 0xD0) continue;                    // ldtoken
+                        if (ResolveMethod(md, BitConverter.ToInt32(il, i + 1)) is not { } t) continue;
+                        res.Add(new HarmonyEntry { Target = $"{t.Type}.{t.Member}", Kinds = new List<string> { "manual" } });
+                    }
+                }
+            }
         }
         catch { }
-        return res;
+
+        // 只把 IL 扫出来的 manual 条目折进同目标的特性条目（Kinds 里多一个 manual）；
+        // 特性条目彼此不合并——同一个模组对同一目标写了两个 prefix 是两条记录，不是一条。
+        var final = new List<HarmonyEntry>(res.Count);
+        var byTarget = new Dictionary<string, HarmonyEntry>(StringComparer.Ordinal);
+        foreach (var e in res)
+        {
+            if (e.Kinds.Count == 1 && e.Kinds[0] == "manual")
+            {
+                if (byTarget.TryGetValue(e.Target, out var hit))
+                {
+                    if (!hit.Kinds.Contains("manual", StringComparer.OrdinalIgnoreCase)) hit.Kinds.Add("manual");
+                    continue;
+                }
+                byTarget[e.Target] = e;
+                final.Add(e);
+                continue;
+            }
+            byTarget[e.Target] = e;
+            final.Add(e);
+        }
+        return final;
+    }
+
+    private static string? ParentName(MetadataReader md, MemberReference mr)
+    {
+        try
+        {
+            if (mr.Parent.Kind == HandleKind.TypeReference)
+            {
+                var tr = md.GetTypeReference((TypeReferenceHandle)mr.Parent);
+                return md.GetString(tr.Namespace) + "." + md.GetString(tr.Name);
+            }
+            if (mr.Parent.Kind == HandleKind.TypeDefinition)
+            {
+                var td = md.GetTypeDefinition((TypeDefinitionHandle)mr.Parent);
+                return md.GetString(td.Namespace) + "." + md.GetString(td.Name);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static (string Type, string Member)? ResolveMethod(MetadataReader md, int token)
+    {
+        try
+        {
+            var handle = MetadataTokens.EntityHandle(token);
+            if (handle.IsNil) return null;
+
+            if (handle.Kind == HandleKind.MethodDefinition)
+            {
+                var m = md.GetMethodDefinition((MethodDefinitionHandle)handle);
+                var t = md.GetTypeDefinition(m.GetDeclaringType());
+                var type = (md.GetString(t.Namespace) + "." + md.GetString(t.Name)).Trim('.');
+                return type.Length == 0 ? null : (type, md.GetString(m.Name));
+            }
+            if (handle.Kind == HandleKind.MemberReference)
+            {
+                var mr = md.GetMemberReference((MemberReferenceHandle)handle);
+                var parent = ParentName(md, mr);
+                if (parent == null) return null;
+                return (parent.Trim('.'), md.GetString(mr.Name));
+            }
+        }
+        catch { }
+        return null;
     }
 
     private static string? AttributeName(MetadataReader md, CustomAttribute ca)

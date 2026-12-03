@@ -49,6 +49,18 @@
 
 - 原来每个 DLL 写一个 JSON，每次调用再把这堆文件全打开一遍：`patch_overlap` 的 7.6 秒大半花在遍历目录和开文件上，不是读元数据。现在是一个 `_State/loadout/harmony/index-<version>.json`，用「每个文件 path|size|mtime」的签名判断是否复用；遍历模组时跳过 `Textures` / `Sounds` / `Languages` / `Defs` / `Patches` / `Source` / `obj` / `.git`。8.7 秒 → 冷启 3.8 秒、命中 3.0 秒；DLL 数 1,403 → 1,133，因为 `Source/*/bin` 和 `obj` 里的构建产物游戏根本不会加载。
 
+### 修复 — `save_defs` 和 `patch_overlap` 原先自己标出来的两个边界
+
+- **`save_defs` 现在能指出「这个 def 是模组在代码里起的」。** 一个缺失的 defName，如果命名族解释不了、也不在未启用模组里，就去当前配置实际加载的每个 DLL 的字节里找它：UTF-16 字面量（编译器放在 `#US` 堆里的那种）和 UTF-8 常量（`const string` 落在 `#Blob` 里的那种）都查。命中就标成「模组代码生成（模组名）」并从 `unexplained` 里扣掉；新增 `codeGeneratedInMods` / `codeDlls` 两个字段说明归属了几条、读了多少个 DLL。查找带前后边界判断，`BB_Bunk` 不会命中 `BB_BunkBedTripleGuest2`。本机 1.7 存档：读 469 个 DLL 约 1.6 秒，一条也没归属——`BB_BunkBedTripleGuest` 确实不在任何已安装程序集里，所以那一条仍然是真孤儿，这就是诚实答案。
+- **`patch_overlap` 现在能看见手写的补丁。** `harmony.Patch(...)` 不带特性，只能进 IL 反推：没引用 Harmony 的 `Patch` / `PatchAll` / `CreateClassProcessor` 的程序集整份跳过（正是这一层便宜筛选让这趟扫描开得起），命中调用之后才把方法体里的 `ldtoken` 操作数解析成 `Type.Member`。这类条目标 `manual`，同目标已有特性条目就并进去。它是字节级扫描、不是完整 IL 解码，所以输出里的 note 写明了这一点；新增 `manualTargets` 统计含 `manual` 的重叠组数（这台机器上 5 组，例如 `RimWorld.ForbidUtility.IsForbidden`，既有 transpiler 特性又有一处手写补丁）。
+- 特性条目之间不再按目标合并：同一模组对同一方法写两个 prefix 就是两条，和以前一样。只有 `manual` 会折进去。
+
+### 更正 — DLL 统计把每个版本的副本都算了一遍
+
+- 两个工具都会把 `1.7` 旁边 `1.1` … `1.6` 目录里的 DLL 一并算进去（老过滤器只认 `1.4`–`1.7`，而且拿绝对路径匹配，路径里带着游戏根 `E:\RimWorld\1.7`，根本分不清版本目录和根目录）。像 HugsLib、Achtung、RangeFinder 这种每个游戏版本各带一份程序集的，被重复数了好几遍。
+- 现在按游戏的规则解析：有 `LoadFolders.xml` 就只读它给当前版本列的子目录（外加根目录），没有就只读根目录和当前版本目录；版本目录名带不带 `v` 前缀都认。结果：实际加载 **469 个 DLL**，不是 1,133 个，其中 244 个带补丁（占比 52%，和以前一致——减少的是版本副本，不是覆盖）。
+- 更正后的 1.7 口径：**469 个 DLL → 244 个带补丁 → 1,946 个目标 → 2,836 条补丁；372 个方法被 2 个以上模组补，132 个被 3 个以上补**。排头：`Verse.Pawn.GetGizmos`（13 个模组）、`Verse.Pawn.Kill`（12）、`Verse.Game.FinalizeInit`（10）。冷启 2.7 秒，命中缓存 2.4 秒。
+
 ## [0.6.0] — 2026-12-02
 
 ### 变更 — 改用 net10.0，并提供不用装运行时的下载
