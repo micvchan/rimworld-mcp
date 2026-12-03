@@ -22,6 +22,24 @@
 
 ## [Unreleased]
 
+### 新增 — 四个工具，回答「那我现在该干什么」
+
+- **`full_check`**（loadout，21 个工具）——一次调用跑完第一个问题真正需要的四件事：排序、packageId 顶替、内容指纹、最新存档。返回 `level`（`blocking` / `review` / `clean`）、每项一段摘要，以及排好序的 `next`。维护者这台 1.7 上：813 ms，`blocking`，排序硬错误 2 条、警告 1 条、例外 1 条、顶替 218 组、无指纹台账、最新存档 `安哈特.rws` 631 个模组匹配。每段走的都是对应单工具同一份代码，数字不会两处不一致。
+- **`check_assets`**（loadout）——贴图引用对着磁盘核。索引原版资产（`Assets.zip`：Core 一份，每个 DLC 各一份）与所有启用模组的 `Textures`，再走遍 Defs 里的 `texPath` / `texturePath`。报缺文件、大小写不符、0 字节、被多个模组同时提供，并按模组汇总（`missingByMod`）。1.7 实测：23,886 个 def 文件、64,630 个贴图文件、36,628 条引用 → 缺 1,531、大小写不符 25、多模组重复 448，约 12 秒。缺图在游戏里就是粉图/白图，日志只会说一句「找不到纹理」。
+- **`emit_client_config`**（loadout）——生成三个服务的 `mcpServers` 片段，`RIMWORLD_ROOT` 填好，按运行中的服务逐级往上找 exe（源码检出时三个 `bin/Release` 都能找到），并说明各客户端该贴到哪。只出文本，不写任何客户端配置。
+- **`report_bundle`**（log，6 个工具）——把一次分析合成可直接粘贴的 Markdown：整体统计、高频签名（带指向模组与置信度）、可疑模组表、排好序的下一步。就是为「把日志贴出去求人看」这个场景做的。只读。
+
+### 修复 — `check_shadow` 把 junction 当成第二份副本
+
+- `Mods\` 下有些目录是指向 `steamapps\workshop\content\294100\<id>` 的 junction，同一个物理目录被两条路径各枚举一次，就成了两份副本——573 组 `high` 里有 355 组是假的。`BuildShadow` 现在先按解析后的真实路径（`DirectoryInfo.LinkTarget` → 全路径 → 小写）在组内去重再分组：**573 → 218**。剩下 218 组是真的两份物理副本（本地 `P_<id>` 移植包对着工坊原件），这正是这个工具该报的状态。`full_check` 沿用修正后的口径。
+
+### 变更 — `check_assets` 自己也吃了三轮药
+
+- 原版打包条目的名字是 `Foo.png.dds.split` / `Foo.psd.dds.split`，DLC 的 zip 又去掉了 Core 才有的 `Resources/Textures/` 前缀。两处都剥掉再比对，缺失数 3,486 → 3,009 → 2,114。
+- `Graphic_Random` 的 Def 把 `texPath` 指到**目录**，文件是 `<path>/<末段>A…D`；解析器现在也试这个形状（`Graphic_Multi` 另有 `_north/_south/_east/_west`），并且不再让 `Mods\P_<id>` 与它的工坊副本按 packageId 重复扫。缺失 2,114 → **1,531**。
+- `duplicatePaths` 不再把「模组覆盖原版贴图」算成重复——那是常态。现在只算两个及以上**模组**提供同一路径：1,012 → 448。
+- 抽查过，是真缺不是解析噪声：`VanillaExpanded.VFEPropsandDecor`（484 条）引用的 `Things/Wrecks/Wreck_T3*` 只在装了载具包时才有，磁盘上确实找不到。
+
 ## [0.6.0] — 2026-12-02
 
 ### 变更 — 改用 net10.0，并提供不用装运行时的下载

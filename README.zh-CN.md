@@ -80,6 +80,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `log_attribute` | 把任意异常类型 / 命名空间 / 栈帧归因到具体模组，或判定为原版 |
 | `log_diff` | 对比改前改后两份日志，只回新增、消失、次数变化的签名 |
 | `log_watch` | 按字节偏移增量读取正在运行的日志，反复调用不会重复 |
+| `report_bundle` | 把一次分析合成可直接粘贴的 Markdown 报告：整体统计、高频问题表（带指向模组与置信度）、可疑模组表、建议动作。只读，不写文件 |
 
 [![log_summary 输出](docs/images/log-summary.png)](docs/images/log-summary.png)
 
@@ -107,6 +108,9 @@ dotnet build -c Release src/RimworldBuildMCP
 | `save_plain` | 把存档解压成纯文本副本，交给没装压缩模组的玩家也能读；原文件不动，输出会再读一遍作为证明 |
 | `interop_status` | 看这套 MCP 与邻居的分工：十项能力各由谁负责，以及哪些工具已按 `_State/mcp-interop.json` 让位（让位的不会出现在 `tools/list`）。回答「这活该用哪个 MCP」先看它 |
 | `set_interop` | 登记或撤销让位：`shadow` 传工具名（逗号分隔），`by` 写提供方（如 `ToumanLin/RimArcho`），`reason` 写为什么它更合适；`unshadow` 恢复。写入 `_State/mcp-interop.json`，立即生效。必须 `confirm=true` |
+| `full_check` | 一键体检：排序 + packageId 顶替 + 内容指纹 + 最新存档，四件事一次调用，返回 `level`（`blocking` / `review` / `clean`）、分段摘要和排好序的下一步。开排查先跑它，不用逐个问 |
+| `check_assets` | 贴图引用核对：索引原版资产（`Assets.zip`，含各 DLC）与所有启用模组的 `Textures`，扫 Defs 里的 `texPath` / `texturePath`，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总。缺图在游戏里就是粉图/白图 |
+| `emit_client_config` | 生成 `mcpServers` JSON 片段（带 `RIMWORLD_ROOT`），按解压目录推断三个 exe 的位置，并说明各客户端该贴到哪里。只出文本，不写任何客户端配置 |
 
 ### rimworld-build
 

@@ -10,16 +10,18 @@ namespace RimworldLogServer;
 public static class Program
 {
     internal const string ServerInstructions = """
-        RimworldLogServer 把 RimWorld 日志变成结构化结果，专门解决「600+ 模组、日志几万行、同一报错刷上千次」的排障场景。四组能力：
+        RimworldLogServer 把 RimWorld 日志变成结构化结果，专门解决「600+ 模组、日志几万行、同一报错刷上千次」的排障场景。六项工具：
 
         1. list_logs：列出某版本可用日志（Player.log / RimDoctor 会话日志 / Unity LocalLow），确认该读哪份。
         2. log_summary：按异常签名聚合（异常类型 + 消息 + 栈顶方法归一化），返回次数、首末行号与时间、样例栈，并把每条归因到模组（packageId、是否启用、置信度），另给 byMod 汇总找出刷屏模组。
         3. log_attribute：把任意异常类型 / 命名空间 / 栈帧文本归因到模组，或判定为原版。
         4. log_diff：对比改前 / 改后两份日志，只回新增、消失、次数变化的签名——A/B 验证专用。
         5. log_watch：按字节偏移增量读取正在运行的日志，反复调用不会重复。
+        6. report_bundle：把一次日志分析合成可直接粘贴的 Markdown 报告——整体统计、高频问题表（带指向模组与置信度）、可疑模组表、建议动作。贴吧/工坊/issue 求人看时直接整段贴，不用自己抄。只读日志，不写文件。
 
         典型工作流：
         - 日常体检：log_summary(version) → 看 byMod 找刷屏者 → 对可疑条目用 log_attribute 核实归属。
+        - 要发帖求人看：report_bundle(version, minLevel="error") 直接出 Markdown，粘过去即可。
         - 改动验证：改配置/停模组前留一份日志 → 复跑 → log_diff(改动前, 改动后)，只看 added / removed。
         - 运行中盯盘：log_watch 轮询，新出现的 error 会带计数返回。
 

@@ -80,6 +80,7 @@ Everything can be overridden by environment variables. When nothing is found you
 | `log_attribute` | attribute any exception type, namespace or stack frame to a mod, or rule it vanilla |
 | `log_diff` | compare two logs, returning only new / gone / changed signatures |
 | `log_watch` | incrementally read a log that is still being written, by byte offset — repeat calls don't duplicate |
+| `report_bundle` | fold one analysis into a paste-ready Markdown report: totals, top signatures with mod attribution and confidence, suspect-mod table, and what to do next. Read-only, writes no file |
 
 Real output from `log_summary` on a 281-line session log: 220 error entries collapse into 220 signatures, 124 of them traced to one race mod.
 
@@ -107,6 +108,9 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `save_plain` | decompress a save into a plain-text copy you can hand to a player without the compression mod; the original is untouched and the output is re-read to prove it |
 | `interop_status` | who owns what across the RimWorld MCPs: ten capabilities, the tools each side carries, and which of yours have stepped aside per `_State/mcp-interop.json` (those disappear from `tools/list`). Read this before answering "which MCP should do this" |
 | `set_interop` | register or withdraw that handoff: `shadow` = tools comma-separated, `by` = provider (e.g. `ToumanLin/RimArcho`), `reason` = why it fits better; `unshadow` restores. Writes `_State/mcp-interop.json`, effective immediately. Requires `confirm=true` |
+| `full_check` | one-shot physical: load order + packageId shadowing + fingerprint + latest save in a single call, returning `level` (`blocking` / `review` / `clean`), per-section summaries and an ordered next-step list. Start here before asking four tools separately |
+| `check_assets` | texture reference audit: index vanilla assets (`Assets.zip`, per-DLC included) plus every enabled mod's `Textures`, scan all `texPath` / `texturePath` in Defs, report missing files, case mismatches, zero-byte files and paths supplied by several mods, rolled up per mod. Missing art shows up in game as pink/white squares |
+| `emit_client_config` | emit an `mcpServers` JSON snippet (with `RIMWORLD_ROOT`) for the three servers, locating each exe from the unpack directory, plus where to paste it per client. Text only — never writes a client config |
 
 ### rimworld-build
 

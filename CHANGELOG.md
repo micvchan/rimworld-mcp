@@ -20,6 +20,26 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — four tools that answer "so what do I do now?"
+
+- **`full_check`** (loadout, 21 tools) — one call runs the four checks a first question actually needs: load order, packageId shadowing, content fingerprint, and the newest save. Returns `level` (`blocking` / `review` / `clean`), one section per check, and an ordered `next` list. On the maintainer's 1.7 install: 813 ms, `blocking`, 2 order errors, 1 warning, 1 waived, 218 shadow groups, no fingerprint ledger, newest save `安哈特.rws` matching at 631 mods. Each section delegates to the same code the individual tools use, so the numbers cannot drift apart.
+- **`check_assets`** (loadout) — texture references against what is actually on disk. Indexes vanilla assets from `Assets.zip` (Core plus each DLC's own zip) and every enabled mod's `Textures`, then walks all `texPath` / `texturePath` in Defs. Reports missing files, case mismatches, zero-byte files and paths supplied by more than one mod, rolled up per mod (`missingByMod`). Real 1.7 run: 23,886 def files, 64,630 texture files, 36,628 references → 1,531 missing, 25 case mismatches, 448 multi-mod duplicates, ~12 s. Missing art is what shows up as a pink or white square, and the log only ever says "could not find texture".
+- **`emit_client_config`** (loadout) — emits the `mcpServers` snippet for the three servers with `RIMWORLD_ROOT` filled in, locating each exe by walking up from the running server (so a source checkout finds all three `bin/Release` copies), and says where each client wants it pasted. Text only; it never writes a client config.
+- **`report_bundle`** (log, 6 tools) — folds one analysis into paste-ready Markdown: totals, top signatures with mod attribution and confidence, suspect-mod table, ordered next steps. Built for the "post the log and ask for help" case. Read-only.
+
+### Fixed — `check_shadow` counted a junction as a second copy
+
+- Under `Mods\`, some directories are junctions into `steamapps\workshop\content\294100\<id>`. The same physical folder was enumerated by both paths and treated as two copies, so 355 of 573 `high` groups were phantoms. `BuildShadow` now de-duplicates copies by resolved real path (`DirectoryInfo.LinkTarget` → full path → lower-case) before grouping: **573 → 218**. The remaining 218 are genuinely two physical copies of one packageId (a local `P_<id>` port next to the workshop original), which is the state the tool exists to report. `full_check` inherits the corrected count.
+
+### Changed — `check_assets` got three passes of its own medicine
+
+- Packed vanilla entries are named `Foo.png.dds.split` / `Foo.psd.dds.split`, and DLC zips drop the `Resources/Textures/` prefix Core uses. Both are stripped before matching, which took the reported missing count 3,486 → 3,009 → 2,114.
+- `Graphic_Random` Defs point `texPath` at a **folder** and the files are `<path>/<lastSegment>A…D`; the resolver now tries that shape too (plus `_north/_south/_east/_west` for `Graphic_Multi`), and does not double-count `Mods\P_<id>` against its workshop twin by packageId. Missing: 2,114 → **1,531**.
+- `duplicatePaths` no longer counts "a mod overrides a vanilla texture" — that is the normal case. It now means two or more **mods** supply the same path: 1,012 → 448.
+- Spot-checked and real, not parser noise: `VanillaExpanded.VFEPropsandDecor` (484) references `Things/Wrecks/Wreck_T3*` art that only exists with the vehicles pack installed — the files are absent from disk entirely.
+
+
+
 ## [0.6.0] — 2026-12-02
 
 ### Changed — retarget to net10.0, and a download that needs no runtime

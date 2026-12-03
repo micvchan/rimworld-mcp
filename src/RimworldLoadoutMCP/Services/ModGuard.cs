@@ -68,7 +68,13 @@ public static class ModGuard
 
         foreach (var g in indexed.GroupBy(x => Normalize(x.Meta.PackageId)))
         {
-            var copies = g.OrderBy(x => x.Index).ToList();
+            // 同一份目录可能被两条路径枚举到（Mods\1103809207 是到工坊目录的 junction/软链）。
+            // 那是一个物理副本，不是两份，按真实路径去重后再判断有没有撞车。
+            var copies = g.OrderBy(x => x.Index)
+                .GroupBy(x => RealKey(x.Meta.Dir))
+                .Select(grp => grp.First())
+                .OrderBy(x => x.Index)
+                .ToList();
             if (copies.Count < 2) continue;
 
             var activeId = copies.Any(c => c.Meta.Active);
@@ -133,6 +139,25 @@ public static class ModGuard
             return string.IsNullOrEmpty(di.LinkTarget) ? null : di.LinkTarget;
         }
         catch { return null; }
+    }
+
+    /// <summary>物理路径键：junction / 软链解析到目标目录，用来判断两条路径是不是同一份副本。</summary>
+    private static string RealKey(string dir)
+    {
+        var path = dir;
+        var link = TryLinkTarget(dir);
+        if (!string.IsNullOrEmpty(link))
+        {
+            try
+            {
+                path = Path.IsPathRooted(link)
+                    ? link
+                    : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(dir.TrimEnd('\\')) ?? "", link));
+            }
+            catch { path = link!; }
+        }
+        try { return Path.GetFullPath(path).TrimEnd('\\').ToLowerInvariant(); }
+        catch { return (path ?? "").TrimEnd('\\').ToLowerInvariant(); }
     }
 
     // ---------------- fingerprint ----------------

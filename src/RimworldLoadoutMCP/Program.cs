@@ -26,8 +26,12 @@ public static class Program
         11. av_scan_all：批量遍历所选模组（默认本地 Mods + 工坊全部）的代码与可执行文件（DLL/.rimunity/exe/scr/com/pif/msi/cpl），走 av_check 同一套按哈希缓存的判定，串行调用。默认 noop_source；引擎命中只是弱线索，不能单独定高危。
         12. interop_status：看与其他 RimWorld MCP 的能力分工（十项能力各归谁、哪些工具已让位）。
         13. set_interop：登记/撤销「哪个工具让位给哪个 MCP」，写 _State\\mcp-interop.json，必须 confirm=true。
+        14. full_check：一键体检。把排序（check_load_order）、顶替（check_shadow）、指纹（check_fingerprint）、最新存档（check_save）四件事合成一次调用，返回 level（blocking / review / clean）、分段摘要和按优先级排好的下一步。排查第一句话就用它，省得逐个工具问。
+        15. check_assets：贴图引用核对。索引原版资产（Assets.zip，含各 DLC）与启用模组的 Textures 目录，扫所有 Defs 里的 texPath / texturePath，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总缺失条数。缺图在游戏里就是粉图/白图。
+        16. emit_client_config：生成 MCP 客户端配置片段（mcpServers JSON，含 RIMWORLD_ROOT），按解压目录推断三个 exe 的位置，并说清各客户端该贴到哪里。只生成文本，不写任何配置文件。
 
         典型流程：
+        - 只想先看整体：full_check(version) → level=blocking 先修 errors，review 看 shadow/指纹/存档差异，clean 就可以直接进游戏。
         - 新增模组后：list_mods 确认被识别、packageId 没重复 → check_load_order 看有没有硬错误 → sort_plan 看会搬什么 → sort_apply(confirm=true) → 启动游戏 → check_save 确认存档可载入 → save_baseline(confirm=true, saveVerified=true)。
         - 排查「进游戏缺 Def」：check_save 先看存档用了哪些没启用的模组，再 check_load_order 看依赖链。
         - 装来路不明的模组：先别启用 → check_shadow 看有没有撞车/改包痕迹 → 用 rimworld-build 的 scan_mod 静态扫一遍 → 确认干净再启用 → save_baseline 记指纹 → 之后每次更新跑 check_fingerprint 复查。
