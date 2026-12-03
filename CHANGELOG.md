@@ -20,6 +20,24 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — `suspect` names the patch that failed while being installed, and `full_check` now reads the log
+
+Only `Error during patching X :: Sig with: …` used to count as an install failure. Harmony's own `HarmonyException: Patching exception in method …` was invisible — its stack is all `0Harmony` and CLR frames, so "who patched this method" has nothing to bite on, even though the log line already names the patch class and the target.
+
+- **`harmonyFailures[]`** — four shapes, four kinds: `il-invalid` (`InvalidProgramException: … stack underflow`, the method body was written wrong), `binding` (`Unrelated classes cannot describe the same non-null object`, `__instance` declared as the wrong type), `target-undefined` (`Undefined target method` / `TargetMethod()` returning null) and `patching` (the rest). Each entry carries `target`, `patch` (class.method), `owner`, `reason`, `mod` and `enabled`.
+- **Attribution starts from the full name the log names**: the patch class first, then the wrapping class that threw (static constructor / mod class), then the mod's own `[tag]`. When the assembly name does not match the namespace, the patch class's short name is searched in the DLLs — but only a DLL that actually **defines** that type counts (`HasType`); mods that merely mention the name land in `mentionedBy` and are not blamed.
+- **JSON-lines logs such as `ArchoMonitor.log` are flattened first**: the whole exception chain sits in `message` with escaped `\r\n`, so without flattening only the first line is visible — no `--->` cause, no patch class. Flattening applies to JSON lines only; plain-text logs take the original path.
+- **"Old patch class skipped" notices copied into the log by compat-fix mods are tagged `skipped`**, and feed neither the hints nor the verdict.
+- **`full_check` gains a `log` section** (`includeLog`, default true, ~0.6 s): error count, type-load failure groups, install-time failure groups, plus up to `top` entries. A log older than two days is reported as `info` only (`stale`), since it describes the previous launch rather than the current mod set.
+
+Measured locally (`ArchoMonitor.log`, 635 errors): three install-time failures — our own `MicvChan17Compat.Patch_VelTranspilerSkip.TargetMethod()` returning null (attributed to *[MICVCHAN] 1.7 兼容修复*), *Team Builders*' `method null`, and a *RigorMortis* legacy patch class that the compat fix already skips. `Player.log.try10` went from three groups to four (Team Builders now recognised) at 3.2–3.3 s, unchanged from before; the 6,388-error 1.6 log runs in 2.1 s.
+
+### Added — `scan_dll_behavior` reports offline DLL behavior shapes
+
+- New build-MCP tool walks every DLL/.rimunity under a folder and matches process spawn, registry access, network download, reflection load, native network APIs and obfuscator markers against the raw bytes (Latin1 + UTF-16LE string matching). It does not load, execute or parse IL.
+- Strong signals land in their own bucket; weak signals only add weight. Harmony, engine and common third-party assemblies are exempted and counted separately.
+- Hits are shape leads, not a verdict: packing/obfuscation hides tokens, and a clean match does not prove a mod is safe. The tool runs offline and uploads nothing; suspect files still go to local AV or manual review.
+
 ### Fixed — `suspect` clamped `top` at five rows, hiding most of the root causes
 
 `topErrors` hard-coded `Take(Math.Min(5, top))`, so `top=20` still printed five rows, and `typeFailures` had its own `Take(6)`. A 257-error log that actually reduces to 41 groups showed five of them no matter what — the mid-list entries (static-constructor failures with two occurrences each, the `TypeLoadException`) never surfaced.

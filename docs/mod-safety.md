@@ -56,6 +56,16 @@ If you have no ledger yet and just want a starting point, `check_fingerprint` wi
 
 Naming and text signals are **weak by design**: they add weight but never set a high level on their own. They answer "looks suspicious", not "is malicious".
 
+## DLL behavior shapes: `scan_dll_behavior`
+
+`scan_mod` looks at what a file *is* (extension, PE header, link, stray assembly). `scan_dll_behavior` looks at what an assembly *does* in shape, offline: it reads the raw bytes of every DLL/.rimunity under a folder and matches a fixed token table against two encodings (single-byte Latin1, UTF-16LE). It never loads, executes or parses IL.
+
+- **Strong signals** — spawning a process, registry access, downloading a string/file, runtime `Assembly.Load`, native network APIs (`wininet`/`urlmon`), obfuscator markers (ConfuserEx / .NET Reactor / Eazfuscator / SmartAssembly / Dotfuscator). A hit lands in its own bucket but can never set a high verdict on its own.
+- **Weak signals** — deleting files/directories, ordinary `WebClient`/`HttpClient`, base64 decode, GZip/Deflate, native system/Shell APIs. These only add weight; framework and preloader mods show them all the time.
+- **Exempted** — Harmony, .NET/Mono/System/Unity engine assemblies and common third-party libraries are stripped out of the mod's conclusion and counted separately, so their ordinary usage does not read as a hit.
+
+This is string matching over raw bytes: a packed or obfuscated assembly can hide every token, and a missing match does not mean the mod is clean. A suspicious file still goes to the local AV or a manual reverse-look. The tool runs offline and uploads nothing.
+
 ## Local antivirus verdict (optional)
 
 If an AV engine is installed locally, it can be asked to scan one file on demand. The `av_check` tool invokes the local Kaspersky `avp.com` CLI with `/i0` (report only — no disinfection, no deletion), so our trigger never modifies a mod file. It stays off by default; `RIMWORLD_AV_CHECK=1` enables it.
@@ -81,6 +91,7 @@ The red flags community threads list, mapped to what this toolkit covers today:
 | 7 | Report a popular mod off, then re-upload under the same name | Same as #5: packageId shadowing + name collision | Yes |
 | 8 | Local AV flags a file | `av_check` scans one file; `av_scan_all` batches the same verdict over code/executables across selected mods; calls the locally installed AV CLI (Kaspersky avp.com) read-only; opt-in via `RIMWORLD_AV_CHECK=1`; an engine hit is a lead only | Local, opt-in |
 | 9 | Translation/texture pack acting outside its stated scope | Offline `越界` check: name/packageId versus exercised capabilities; framework/compat mods are exempt; weak weight only | Yes |
+| 10 | Built-in malicious shapes inside a DLL: process spawn, registry, download, reflection load, obfuscation markers | `scan_dll_behavior` offline byte/string token match; strong/weak buckets, framework assemblies exempted; shape lead only, not a verdict | Yes |
 
 For a well-known author whose account was hijacked to upload stolen work: locally we can only see whether the packageId author segment and name line up; **account identity cannot be verified offline** — same online limitation as #2.
 

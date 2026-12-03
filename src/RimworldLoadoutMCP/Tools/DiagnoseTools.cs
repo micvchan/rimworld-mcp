@@ -37,6 +37,7 @@ internal static class DiagnoseTools
         [Description("是否顺便检查最新存档与当前配置，默认 true")] bool includeSave = true,
         [Description("是否比对内容指纹台账，默认 true（没台账时只提示，不算问题）")] bool includeFingerprint = true,
         [Description("要不要连深层检查一起跑：off（默认）/ defs（存档 Def 对账，约 10 秒）/ patches（补丁重叠，约 3 秒）/ both（两项都跑）。开了要读存档 XML 和所有启用模组的 DLL")] string deep = "off",
+        [Description("是否顺带看一眼最近的日志：报错总数、加载不了的类型、装补丁就失败的补丁类，默认 true，约 1 秒；要归因到具体模组用 suspect")] bool includeLog = true,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -156,7 +157,19 @@ internal static class DiagnoseTools
             }
         }
 
-        // ⑤ 深度项：存档 Def 对账 / Harmony 补丁重叠，按 deep 的档位任选
+        // ⑤ 日志：只看已有的那份 Player.log，不加载模组、不读 DLL，只做「这次启动有没有硬伤」的粗判
+        if (includeLog)
+        {
+            var (logSection, logWarning, logNext) = LogDigest(r, version, top);
+            if (logSection != null)
+            {
+                sections.Add(logSection);
+                if (logWarning) warnings += 1;
+                if (logNext != null) next.Add(logNext);
+            }
+        }
+
+        // ⑥ 深度项：存档 Def 对账 / Harmony 补丁重叠，按 deep 的档位任选
         var deepMode = (deep ?? "off").Trim().ToLowerInvariant();
         if (deepMode is "true" or "on" or "all") deepMode = "both";
         if (deepMode is not ("off" or "defs" or "patches" or "both"))
@@ -305,8 +318,94 @@ internal static class DiagnoseTools
         return (section, nextText);
     }
 
-    // ────────────────────────── 冲突候选：日志 × 补丁重叠 ──────────────────────────
+    /// <summary>
+    /// full_check 的日志节：只读现有的那份 Player.log，给「这次启动有没有硬伤」一个粗判。
+    /// 不做模组归属（那要读全部 DLL，留给 suspect），但把「加载不了的类型」和「装补丁就失败的补丁类」
+    /// 直接摆出来——不摆出来的话，人根本不知道该去查哪个模组。
+    /// </summary>
+    private static (object? Section, bool Warning, string? Next) LogDigest(string r, string version, int top)
+    {
+        var resolved = ResolveSuspectLogEx(r, version, null);
+        if (resolved == null || string.IsNullOrEmpty(resolved.Value.Path)) return (null, false, null);
+        var logPath = resolved.Value.Path;
 
+        var lines = new List<string>();
+        DateTime modified;
+        try
+        {
+            modified = new FileInfo(logPath).LastWriteTime;
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs);
+            while (!sr.EndOfStream && lines.Count < 200000) lines.Add(sr.ReadLine() ?? "");
+        }
+        catch { return (null, false, null); }
+
+        var sigs = ParseErrorSignatures(lines);
+
+        var types = new List<TypeFailure>();
+        foreach (var s in sigs)
+        {
+            var tf = TypeFailure.Parse(s.Head);
+            if (tf == null) continue;
+            var same = types.FirstOrDefault(x => x.Kind == tf.Kind && x.Type == tf.Type && x.Assembly == tf.Assembly);
+            if (same != null) { same.Count++; continue; }
+            tf.Count = 1;
+            types.Add(tf);
+        }
+
+        var installFailures = ParsePatchFailures(lines);
+        var harmony = new List<HarmonyFailure>();
+        foreach (var h in ParseHarmonyFailures(lines))
+        {
+            var same = harmony.FirstOrDefault(x => x.Key == h.Key);
+            if (same != null) { same.Count++; continue; }
+            h.Count = 1;
+            harmony.Add(h);
+        }
+
+        // 日志太旧就别抬判定：它描述的是上次启动，不是现在这批模组
+        var stale = DateTime.Now - modified > TimeSpan.FromDays(2);
+        var hard = installFailures.Count + harmony.Count(x => x.Kind != "skipped");
+        var half = Math.Max(1, top / 2);
+
+        var topItems = new List<object>();
+        foreach (var h in harmony.OrderByDescending(x => x.Count).Take(half))
+            topItems.Add(new
+            {
+                kind = "harmony_" + h.Kind,
+                what = h.PatchType.Length > 0 ? h.PatchType + "." + h.PatchMethod : h.Owner,
+                target = h.Target,
+                count = h.Count,
+                detail = h.Reason
+            });
+        foreach (var p in installFailures.Take(2))
+            topItems.Add(new { kind = "patching", what = p.PatcherFrame, target = p.Target, count = 1, detail = p.Error });
+        foreach (var t in types.OrderByDescending(x => x.Count).Take(half))
+            topItems.Add(new { kind = "type_" + t.Kind, what = t.Type, target = t.Assembly, count = t.Count, detail = "" });
+
+        var section = new
+        {
+            name = "log",
+            level = stale ? "info" : hard > 0 ? "warning" : sigs.Count > 0 ? "info" : "ok",
+            headline = stale
+                ? $"日志是 {modified:MM-dd HH:mm} 的，只作参考：{sigs.Count} 条报错"
+                : sigs.Count == 0
+                    ? "这份日志里没有报错"
+                    : $"{sigs.Count} 条报错：{types.Count} 组类型加载失败、{harmony.Count(x => x.Kind != "skipped")} 组装补丁时就失败",
+            counts = new { errors = sigs.Count, typeFailures = types.Count, harmonyFailures = harmony.Count, patchInstallFailures = installFailures.Count },
+            path = logPath,
+            modified = modified.ToString("yyyy-MM-dd HH:mm:ss"),
+            stale,
+            top = topItems.Take(Math.Max(1, top)).ToArray()
+        };
+
+        string? nextText = null;
+        if (!stale && hard > 0)
+            nextText = $"日志里有 {types.Count} 组类型加载失败、{harmony.Count(x => x.Kind != "skipped")} 组装补丁就失败——这两种没落到模组身上之前没法动手，跑 suspect 拿归属。";
+        return (section, !stale && hard > 0, nextText);
+    }
+
+    // ────────────────────────── 冲突候选：日志 × 补丁重叠 ──────────────────────────
     [McpServerTool(Name = "suspect", ReadOnly = true, Idempotent = true),
      Description("给一份日志，回答「最可能是哪几个模组在打架」：把报错栈帧里的「类型.方法」拿去和 patch_overlap 的数据对齐——这个方法被几个模组、以什么方式（prefix / postfix / transpiler / manual）补过，多条不同报错都落在同一处的排前面。只出候选和依据，不下判定：栈帧落在原版方法上不等于补丁有错，transpiler 改坏也可能崩在别处，结论要用二分验证。只读日志和 DLL。")]
     public static string Suspect(
@@ -785,6 +884,85 @@ internal static class DiagnoseTools
             typeFailures.Add(tf);
         }
 
+        // Harmony 自己抛的那几条：IL 非法、参数绑定不上、目标方法不存在。
+        // 落点靠日志里点名的那两个全名：补丁类（patch static X::Y）或外层抛错的类（静态构造 / mod 类）。
+        // 先按「命名空间根 = 程序集文件名」对，对不上再退到「短类型名在 DLL 字节里出现」的旁证。
+        var harmonyFailures = new List<HarmonyFailure>();
+        var pendingTypes = new Dictionary<string, (string Mod, string Id, string Dll, bool Active)>(StringComparer.Ordinal);
+        var patchMentioners = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var hf in ParseHarmonyFailures(lines))
+        {
+            var same = harmonyFailures.FirstOrDefault(x => x.Key == hf.Key);
+            if (same != null) { same.Count++; continue; }
+
+            var probe = hf.PatchType.Length > 0 ? hf.PatchType : hf.Owner;
+            if (probe.Length > 0)
+            {
+                var (mod, id, dll, active) = FindByAssembly(probe.Split('.')[0]);
+                if (dll.Length == 0 && hf.Owner.Length > 0 && !string.Equals(hf.Owner, probe, StringComparison.Ordinal))
+                    (mod, id, dll, active) = FindByAssembly(hf.Owner.Split('.')[0]);
+                if (dll.Length == 0 && hf.Owner.Length > 0)
+                {
+                    // 只剩模组自己打的标签（[TeamBuilders] / [MICVCHAN/staticctor]）时，按名字找一次：
+                    // 这类标签不是类型名，对不上程序集文件名，只能跟模组名/目录名比。
+                    var label = hf.Owner.Split('/', ':', ']').FirstOrDefault() ?? "";
+                    label = Norm(label);
+                    if (label.Length >= 3)
+                    {
+                        foreach (var d in dlls)
+                        {
+                            var nm = Norm(string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name);
+                            if (!nm.Contains(label)) continue;
+                            (mod, id, dll, active) = (string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name,
+                                                      string.IsNullOrWhiteSpace(d.Mod.PackageId) ? d.Mod.Folder : d.Mod.PackageId,
+                                                      d.Dll, true);
+                            break;
+                        }
+                    }
+                }
+                if (dll.Length == 0 && hf.PatchType.Length > 0)
+                {
+                    // 程序集名跟命名空间对不上时（很常见），拿补丁类的短名去 DLL 里找一次。
+                    // 类型名在元数据的 #Strings 堆里不带命名空间，所以只能按短名找。
+                    // 光「出现这个名字」不够：兼容补丁、日志代码里也会抄这个名字，
+                    // 必须那个 DLL 真的定义了该类型，才算落在它身上。
+                    var shortName = hf.PatchType.Substring(hf.PatchType.LastIndexOf('.') + 1);
+                    if (shortName.Length >= 6)
+                    {
+                        if (!pendingTypes.ContainsKey(shortName))
+                        {
+                            var all = HarmonyMap.FindAllInMods(dlls.Select(d => (d.Dll, d.Dll)).ToList(), new[] { shortName });
+                            (string Mod, string Id, string Dll, bool Active) best = ("", "", "", false);
+                            var mentioners = new List<string>();
+                            foreach (var cand in all.GetValueOrDefault(shortName) ?? new List<string>())
+                            {
+                                var hit = dlls.FirstOrDefault(d => string.Equals(d.Dll, cand, StringComparison.OrdinalIgnoreCase));
+                                if (hit.Mod == null) continue;
+                                mentioners.Add(string.IsNullOrWhiteSpace(hit.Mod.Name) ? hit.Mod.Folder : hit.Mod.Name);
+                                if (best.Dll.Length == 0 && HarmonyMap.HasType(cand, hf.PatchType))
+                                    best = (string.IsNullOrWhiteSpace(hit.Mod.Name) ? hit.Mod.Folder : hit.Mod.Name,
+                                            string.IsNullOrWhiteSpace(hit.Mod.PackageId) ? hit.Mod.Folder : hit.Mod.PackageId,
+                                            hit.Dll, true);
+                            }
+                            pendingTypes[shortName] = best;
+                            if (best.Dll.Length == 0 && mentioners.Count > 0)
+                                patchMentioners[shortName] = mentioners.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        }
+                        if (pendingTypes.TryGetValue(shortName, out var pt)) (mod, id, dll, active) = pt;
+                        // 没有 DLL 定义这个类型：报名字，但不诬赖「只是提到过它」的模组
+                        if (dll.Length == 0 && patchMentioners.TryGetValue(shortName, out var memo))
+                            hf.MentionedBy = memo;
+                    }
+                }
+                hf.Mod = mod;
+                hf.PackageId = id;
+                hf.Dll = dll;
+                hf.Enabled = active;
+            }
+            hf.Count = 1;
+            harmonyFailures.Add(hf);
+        }
+
         // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来。
         // 分组键不用原文前 160 字：同一条因果链在日志里往往有三四种写法（外层包装 + 两条内层文案），
         // 按原文分组会把 42 次拆成 14/14/14。改用「异常类型 + 第一个引号里的对象」做根因键，
@@ -884,6 +1062,14 @@ internal static class DiagnoseTools
 
         var typeHints = TypeFailureHints(typeFailures);
         if (patching.Count == 0 && typeHints.Count > 0) next.InsertRange(0, typeHints);
+        var harmonyHints = HarmonyFailureHints(harmonyFailures);
+        // Harmony 建包装方法失败是「补丁类 + 目标方法」都点名的硬证据，和「Error during patching」不是同一起事故，
+        // 所以即使已有安装失败，也照样列出来（放在后面，不抢第一条的位置）。
+        if (harmonyHints.Count > 0)
+        {
+            if (patching.Count > 0) next.AddRange(harmonyHints);
+            else next.InsertRange(0, harmonyHints);
+        }
 
         // 被 top 截断时说清楚「还有多少没列出来」，否则很容易把「列了 10 组」当成「只有 10 组」。
         if (errorGroups > shownErrors.Count)
@@ -919,6 +1105,25 @@ internal static class DiagnoseTools
                 enabled = t.Enabled,
                 typePresent = t.TypePresent
             }).ToList(),
+            harmonyFailureGroups = harmonyFailures.Count,
+            harmonyFailures = harmonyFailures
+                .OrderByDescending(h => h.Count)
+                .Take(Math.Clamp(top, 1, 50))
+                .Select(h => new
+                {
+                    kind = h.Kind,
+                    target = h.Target,
+                    signature = h.Signature,
+                    patch = h.PatchType.Length > 0 ? h.PatchType + "." + h.PatchMethod : "",
+                    owner = h.Owner,
+                    reason = h.Reason,
+                    count = h.Count,
+                    mod = h.Mod,
+                    packageId = h.PackageId,
+                    dll = h.Dll,
+                    enabled = h.Enabled,
+                    mentionedBy = h.MentionedBy
+                }).ToList(),
             suspects = suspectDtos,
             mods = modRollup,
             annotated,
@@ -1108,6 +1313,30 @@ internal static class DiagnoseTools
     }
 
     /// <summary>
+    /// Harmony 在建「包装方法」时就抛的那几条：目标找到了，但生成的 IL 非法、参数绑定对不上，
+    /// 或者目标方法干脆没找到。这一类不是「运行时炸的 NRE」——装补丁那一刻就抛 HarmonyException，
+    /// 栈里全是 0Harmony 与 CLR 基础设施，按「谁在补这个方法」完全推不出人。
+    /// 好在日志句式里常常直接写了补丁类（patch static X::Y），这比栈干净得多。
+    /// </summary>
+    private sealed class HarmonyFailure
+    {
+        public string Kind = "";        // il-invalid / binding / target-undefined / patching
+        public string Target = "";      // 被补的方法（Verse.Log.Error）；日志写 null 时为空
+        public string Signature = "";
+        public string PatchType = "";   // 补丁类全名
+        public string PatchMethod = "";
+        public string Owner = "";       // 外层：哪个类的静态构造 / 哪个 mod 类实例化时炸的
+        public string Reason = "";
+        public int Count = 1;
+        public string Mod = "", PackageId = "", Dll = "";
+        public bool Enabled;
+        /// <summary>补丁类没在任何 DLL 里定义时，只是「提到过这个名字」的模组——不能算它头上。</summary>
+        public List<string> MentionedBy = new();
+
+        public string Key => string.Join("|", Kind, Target, PatchType, PatchMethod, Owner, Reason);
+    }
+
+    /// <summary>
     /// 把「类型/程序集加载不了」翻译成能动手的一句话。只在没有补丁安装失败时调用——
     /// 那条更硬，先说话。
     /// </summary>
@@ -1134,6 +1363,42 @@ internal static class DiagnoseTools
                 hints.Add(t.Kind == "static-ctor"
                     ? $"「静态构造就炸」：{who} 的 {t.Type} 在类型初始化阶段抛异常（{t.Count} 条）。这种错几乎总是它依赖的 Def/程序集先出了问题，真正的原因常在它前面几条日志里。"
                     : $"{who} 报错说 {t.Type} 这个方法找不到（{t.Count} 条）：通常是它针对旧版本 API 编译，1.7 里那个签名变了。");
+        }
+        return hints;
+    }
+
+    /// <summary>
+    /// 把「Harmony 建包装方法失败」翻译成能动手的一句话。三种情况的处置完全不同：
+    /// IL 非法是「它把方法体写坏了」，绑定错是「它记的类型不对」，目标不存在是「它找的方法 1.7 里没了」。
+    /// </summary>
+    private static List<string> HarmonyFailureHints(List<HarmonyFailure> failures)
+    {
+        var hints = new List<string>();
+        foreach (var h in failures.Where(x => x.Kind != "skipped").OrderByDescending(x => x.Count).Take(3))
+        {
+            var who = h.Mod.Length > 0
+                ? h.Mod + (h.Enabled ? "" : "（已停用）")
+                : (h.Owner.Length > 0 ? $"（模组未认出，日志点名 {h.Owner}）" : "（模组未认出）");
+            var patch = h.PatchType.Length > 0 ? $"{h.PatchType}.{h.PatchMethod}" : "";
+            var what = patch.Length > 0 ? patch : (h.Owner.Length > 0 ? h.Owner : "这条补丁");
+            var mention = h.MentionedBy.Count > 0
+                ? $"补丁类 {h.PatchType} 没在任何已启用模组的 DLL 里定义；{string.Join("、", h.MentionedBy.Take(2))} 的 DLL 里只出现了这个名字，不能算它头上。"
+                : "";
+            switch (h.Kind)
+            {
+                case "il-invalid":
+                    hints.Add($"{who} 在装补丁时就把方法体写坏了：{(h.Target.Length > 0 ? h.Target : "目标方法")} 生成后 CLR 报 invalid program（{h.Reason.TrimEnd('.', ' ')}，{h.Count} 条）。这一步就失败，之后每次调用都还会再抛；不是运行期 NRE，停掉这一个模组跑一次就能确认。{mention}");
+                    break;
+                case "binding":
+                    hints.Add($"{who} 的补丁参数签名对不上：{what} 想要 {h.Target}，但{h.Reason}（{h.Count} 条）。这是按旧版 API 编译留下的，升级模组，否则只能停用。{mention}");
+                    break;
+                case "target-undefined":
+                    hints.Add($"{who} 的目标方法在 1.7 里不存在：{what}{(h.Target.Length > 0 ? $" 指向 {h.Target}" : " 的 TargetMethod() 返回了 null")}（{h.Count} 条）。方法签名在 1.7 里改过就没法自动对上，找有没有新版本。{mention}");
+                    break;
+                default:
+                    hints.Add($"{who} 的补丁安装抛了 HarmonyException（{h.Count} 条）：{h.Reason}。这是装补丁阶段的失败，先看它有没有 1.7 版本。{mention}");
+                    break;
+            }
         }
         return hints;
     }
@@ -1312,6 +1577,7 @@ internal static class DiagnoseTools
     /// </summary>
     private static List<PatchFailure> ParsePatchFailures(List<string> lines)
     {
+        lines = FlattenLogLines(lines);
         var list = new List<PatchFailure>();
         for (var i = 0; i < lines.Count; i++)
         {
@@ -1387,6 +1653,190 @@ internal static class DiagnoseTools
             if (mapped.Length > 0 && !kinds.Contains(mapped)) kinds.Add(mapped);
         }
         return kinds;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex RxHarmonyPatchMethod =
+        // 补丁方法前面常带返回类型（「patch static System.Boolean RigorMortis.X::Prefix(...)」），
+        // 所以不能只认紧贴 :: 的那一段。
+        new(@"(?:patch static|patch method static)\s+.+?\s(?<pt>[\w\.\+`]+)::(?<pm>[\w\.<>`]+)\s*\(",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// 捞「Harmony 建包装方法时失败」。日志的形状是三条一组：
+    ///   Error in static constructor of RigorMortis.HarmonyInit: TypeInitializationException
+    ///   ---> HarmonyException: Patching exception in method &lt;目标方法，或 null&gt;
+    ///   ---> &lt;真正的原因，里面常常带补丁类名&gt;
+    /// 所以必须从 HarmonyException 那行往里外各看几行，才能同时拿到「谁在装」「补的谁」「为什么失败」。
+    /// </summary>
+    /// <summary>
+    /// 把 JSON-lines 的日志（RimArcho 的 ArchoMonitor.log 就是）摊平成普通行。
+    /// 那些日志把整条异常链塞在 message 里，用 \r\n 转义；不摊平的话，所有按行匹配的解析器
+    /// 只能看到第一行，既看不到 ---&gt; 后面的原因，也拿不到补丁类名。
+    /// </summary>
+    private static List<string> FlattenLogLines(List<string> lines)
+    {
+        var hasJson = false;
+        foreach (var l in lines) if (l.StartsWith("{\"timestamp\"", StringComparison.Ordinal)) { hasJson = true; break; }
+        if (!hasJson) return lines;   // 文本日志原样返回，别为常见路径多花一次分配
+
+        var outp = new List<string>(lines.Count + 64);
+        foreach (var raw in lines)
+        {
+            if (!raw.StartsWith("{\"timestamp\"", StringComparison.Ordinal)) { outp.Add(raw); continue; }
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                var root = doc.RootElement;
+                var msg = root.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+                var det = root.TryGetProperty("details", out var d) ? d.GetString() ?? "" : "";
+                foreach (var part in (msg + "\n" + det).Replace("\r\n", "\n").Split('\n'))
+                    outp.Add(part);
+            }
+            catch { outp.Add(raw); }
+        }
+        return outp;
+    }
+
+    private static List<HarmonyFailure> ParseHarmonyFailures(List<string> lines)
+    {
+        lines = FlattenLogLines(lines);
+        var list = new List<HarmonyFailure>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var t = StripLogPrefix(lines[i]);
+            // 不要求前面带 HarmonyException：RimArcho 和几个模组自己会把这句话包在别的异常里
+            const string marker = "Patching exception in method";
+            var at = t.IndexOf(marker, StringComparison.Ordinal);
+            if (at < 0) continue;
+
+            var f = new HarmonyFailure();
+            var tail = t.Substring(at + marker.Length).Trim();
+            if (tail.Equals("null", StringComparison.OrdinalIgnoreCase))
+            {
+                // 「method null」就是 TargetMethod() 返回 null：这条补丁找不到它要补的方法
+                f.Kind = "target-undefined";
+                f.Reason = "TargetMethod() 返回 null，日志这里只写了「method null」";
+            }
+            else if (tail.Length > 0)
+            {
+                f.Signature = tail;
+                f.Target = TargetFromSignature(tail);
+            }
+
+        // 外层：这条 HarmonyException 是谁抛出来的（模组初始化 / 静态构造）
+            for (var j = i - 1; j >= 0 && j >= i - 4; j--)
+            {
+                var p = StripLogPrefix(lines[j]);
+                var mo = System.Text.RegularExpressions.Regex.Match(p, @"Error in static constructor of ([^:]+):");
+                if (!mo.Success) mo = System.Text.RegularExpressions.Regex.Match(p, @"Error while instantiating a mod of type ([^:]+):");
+                if (!mo.Success) continue;
+                f.Owner = mo.Groups[1].Value.Trim();
+                break;
+            }
+            // JSON 日志里常是「[TeamBuilders] PatchAll warning: …」，模组自己打的标签就是唯一的归属线索
+            if (f.Owner.Length == 0)
+            {
+                var tag = System.Text.RegularExpressions.Regex.Match(t, @"^\[(?<tag>[^\]]{2,40})\]");
+                if (tag.Success) f.Owner = tag.Groups["tag"].Value.Trim();
+            }
+
+            // 内层：---> 后面那几行才是原因
+            for (var j = i + 1; j < lines.Count && j < i + 12; j++)
+            {
+                var lt = StripLogPrefix(lines[j]).Trim();
+                if (lt.Length == 0) continue;
+                if (System.Text.RegularExpressions.Regex.IsMatch(lt, @"^\d{4}-\d{2}-\d{2}[ T]")) break;
+                if (!lt.StartsWith("--->", StringComparison.Ordinal)) continue;
+                if (ClassifyHarmonyException(f, lt[4..].Trim())) break;
+            }
+
+            // 有些日志（包括模组自己打的 WARN）把整条异常链塞在同一行里，用「 | 」连接内层原因；
+            // 上面按 ---> 行没认出来时，回头把这一行整体再判一次。
+            if (f.Kind.Length != "target-undefined".Length || f.Kind == "patching")
+                if (f.Kind is "" or "patching") ClassifyHarmonyException(f, t.Substring(at));
+
+            // 「TargetMethod() 返回 null / unexpected result」：日志点的是补丁自己的 TargetMethod，
+            // 那不是被补的方法。把它归到补丁类上，别让 target 显示成 MicvChan17Compat.X.TargetMethod。
+            if (f.Target.EndsWith(".TargetMethod", StringComparison.Ordinal) &&
+                (t.Contains("unexpected result", StringComparison.OrdinalIgnoreCase) || t.Contains("返回 null", StringComparison.Ordinal)))
+            {
+                f.PatchType = f.Target[..^".TargetMethod".Length];
+                f.PatchMethod = "TargetMethod";
+                f.Target = "";
+                f.Kind = "target-undefined";
+            }
+
+            // 兼容修復类模组会把「已经跳过的旧补丁类」原样抄进日志；那不是当前故障，别当嫌疑人
+            if (t.Contains("跳過過時補丁類", StringComparison.Ordinal) || t.Contains("跳过过时补丁类", StringComparison.Ordinal))
+            {
+                f.Kind = "skipped";
+                f.Reason = "兼容修復模組已經跳過這個補丁類（它按舊 API 寫的），不是當前故障";
+            }
+
+            if (f.Kind.Length == 0) f.Kind = "patching";
+            list.Add(f);
+        }
+        return list;
+    }
+
+    /// <summary>返回 true 表示已经认出来了，不用再看后面那几行。</summary>
+    private static bool ClassifyHarmonyException(HarmonyFailure f, string body)
+    {
+        // TargetMethod() 没找到目标时，Harmony 的原话是「returned an unexpected result: null」
+        if (body.Contains("returned an unexpected result", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("returned a null", StringComparison.OrdinalIgnoreCase))
+        {
+            f.Kind = "target-undefined";
+            var pm = System.Text.RegularExpressions.Regex.Match(body, @"(?<pt>[\w\.\+`]+)::(?<pm>TargetMethod|Prepare)\s*\(");
+            if (pm.Success) { f.PatchType = pm.Groups["pt"].Value; f.PatchMethod = pm.Groups["pm"].Value; f.Target = ""; }
+            f.Reason = "TargetMethod() 返回 null：这条补丁要补的方法在 1.7 里没有";
+            return true;
+        }
+
+        if (body.Contains("InvalidProgramException", StringComparison.Ordinal))
+        {
+            f.Kind = "il-invalid";
+            var m = System.Text.RegularExpressions.Regex.Match(body, @"invalid program in .+?:\s*(?<why>.+)$");
+            f.Reason = TrimToWord(m.Success ? m.Groups["why"].Value : body, 140);
+            return true;
+        }
+
+        if (body.Contains("Unrelated classes cannot describe", StringComparison.Ordinal))
+        {
+            // 参数绑定对不上：补丁把 __instance 声明成了别的类型，Harmony 连包装方法都生不出来
+            f.Kind = "binding";
+            var pm = RxHarmonyPatchMethod.Match(body);
+            if (pm.Success) { f.PatchType = pm.Groups["pt"].Value; f.PatchMethod = pm.Groups["pm"].Value; }
+            var bd = System.Text.RegularExpressions.Regex.Match(body,
+                @"parameter (?<p>\S+) bound to (?<b>\S+?),.*?supplied (?<s>[^,]+?), requested (?<r>[^,]+?)(?:,|$)");
+            f.Reason = bd.Success
+                ? $"{bd.Groups["p"].Value} 绑到 {bd.Groups["b"].Value}，日志给的实例是 {bd.Groups["s"].Value}，补丁却声明成 {bd.Groups["r"].Value}"
+                : TrimToWord(body, 140);
+            return true;
+        }
+
+        if (body.Contains("Undefined target method", StringComparison.Ordinal))
+        {
+            // 目标方法没找到：TargetMethod() 返回 null，或 [HarmonyPatch] 指了个 1.7 里不存在的签名
+            f.Kind = "target-undefined";
+            var pm = RxHarmonyPatchMethod.Match(body);
+            if (pm.Success) { f.PatchType = pm.Groups["pt"].Value; f.PatchMethod = pm.Groups["pm"].Value; }
+            f.Reason = TrimToWord(body, 140);
+            return true;
+        }
+
+        if (f.Kind.Length == 0) { f.Kind = "patching"; f.Reason = TrimToWord(body, 140); }
+        return false;
+    }
+
+    /// <summary>
+    /// "static System.Void Verse.Log::Error(System.String text)" → "Verse.Log.Error"。
+    /// 泛型类型名里的反引号原样留着，反正只用来对字符串。
+    /// </summary>
+    private static string TargetFromSignature(string sig)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(sig, @"(?<t>[\w\.\+`]+)::(?<n>[\w\.<>`]+)\s*\(");
+        return m.Success ? m.Groups["t"].Value + "." + m.Groups["n"].Value : "";
     }
 
     /// <summary>

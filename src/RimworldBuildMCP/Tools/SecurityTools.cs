@@ -88,4 +88,64 @@ public static class SecurityTools
             return JsonSerializer.Serialize(new { ok = false, error = "inspect_failed", message = ex.Message, scriptPath }, J);
         }
     }
+
+    [McpServerTool, Description("离线静态扫描模组程序集（DLL/.rimunity）里能做坏事的形状：起进程、注册表、网络下载、反射加载、原生网络 API、混淆器痕迹为强信号；删文件、普通网络客户端、解码/压缩、原生系统 API 为弱信号。只读字节做字符串匹配，不加载、不执行、不解析 IL；框架库和前置库自动豁免只计数。命中是形状线索不是判决，混淆/加壳后可能抽不到，可疑项仍要人工看 + 本机 AV 复核；本工具离线运行，不上传任何文件。")]
+    public static string scan_dll_behavior(
+        [Description("要扫的目录绝对路径。可以是单个模组根、版本 Mods 目录或工坊 content/294100 目录")] string path,
+        [Description("程序集数上限，默认 20000，防止误传磁盘根目录时卡死")] int maxDlls = 20000)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+                return JsonSerializer.Serialize(new { ok = false, error = "not_found", message = "目录不存在", path }, J);
+
+            var report = DllBehaviorScan.Scan(path, Math.Max(1, maxDlls));
+
+            var withHits = report.Reports.Where(r => r.Hits.Count > 0).ToList();
+            var clean = report.Reports.Count - withHits.Count;
+
+            var ordered = withHits
+                .OrderByDescending(r => !r.Exempt)
+                .ThenByDescending(r => r.StrongCount)
+                .ThenByDescending(r => r.WeakCount)
+                .ThenBy(r => r.Assembly, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                root = report.Root,
+                counts = new
+                {
+                    total = report.DllCount,
+                    withHits = withHits.Count,
+                    clean,
+                    exempt = report.Reports.Count(r => r.Exempt),
+                    strongDll = report.StrongDllCount
+                },
+                reports = ordered.Select(r => new
+                {
+                    path = r.Path,
+                    assembly = r.Assembly,
+                    bytes = r.Bytes,
+                    sha256 = r.Sha256,
+                    exempt = r.Exempt,
+                    strong = r.StrongCount,
+                    weak = r.WeakCount,
+                    hits = r.Hits.Select(h => new
+                    {
+                        token = h.Token,
+                        category = h.Category,
+                        description = h.Description,
+                        strong = h.Strong
+                    })
+                }),
+                note = "这是形状清单不是判决。强信号（进程/注册表/下载/反射加载/原生网络/混淆器）单列；弱信号只加权不定罪；豁免的框架/前置库命中已剔除出模组结论。字符串匹配对混淆加壳无效，没匹配到不等于干净；可疑文件请交本机 AV 或人工反编译复核。"
+            }, J);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = "scan_failed", message = ex.Message, path }, J);
+        }
+    }
 }

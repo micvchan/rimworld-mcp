@@ -22,6 +22,24 @@
 
 ## [Unreleased]
 
+### 新增 — `suspect` 说出「哪条补丁在装的时候就失败了」，并把 `full_check` 接上日志
+
+以前只认 `Error during patching X :: Sig with: …` 这一种安装失败。Harmony 自己抛的 `HarmonyException: Patching exception in method …` 完全看不见——栈里全是 `0Harmony` 与 CLR 基础设施，按「谁在补这个方法」推不出人，可日志那一行其实已经点名了补丁类和目标方法。
+
+- **`harmonyFailures[]`** — 四种句式各归一档：`il-invalid`（`InvalidProgramException: … stack underflow`，方法体写坏）、`binding`（`Unrelated classes cannot describe the same non-null object`，`__instance` 声明错类型）、`target-undefined`（`Undefined target method` / `TargetMethod()` 返回 null）、`patching`（其余）。每条带 `target`、`patch`（补丁类.方法）、`owner`、`reason`、`mod`、`enabled`。
+- **归属靠日志点名的那个全名**：补丁类优先，其次外层抛错的类（静态构造 / mod 类），再退到模组自己打的 `[标签]`。程序集名跟命名空间对不上时，用补丁类短名在 DLL 里找一次，但**必须那个 DLL 真的定义了该类型**（`HasType`）才算数——只「提到过这个名字」的模组记进 `mentionedBy`，不背锅。
+- **`ArchoMonitor.log` 这种 JSON-lines 会先摊平**：整条异常链塞在 `message` 里用 `\r\n` 转义，不摊平只能看到第一行，既拿不到 `--->` 原因也拿不到补丁类。摊平只对 JSON 行生效，文本日志走原路径。
+- **兼容修復类模组抄进日志的「已跳过旧补丁类」单独标 `skipped`**，不进提示、不抬判定。
+- **`full_check` 新增 `log` 节**（参数 `includeLog`，默认 true，约 0.6 秒）：报错总数、类型加载失败组数、装补丁就失败组数，加最多 `top` 条明细；日志超过两天没更新就只标 `info`（`stale`），说的是上次启动而不是现在这批模组。
+
+本机实测（`ArchoMonitor.log`，635 条报错）：3 组装补丁失败——自家 `MicvChan17Compat.Patch_VelTranspilerSkip.TargetMethod()` 返回 null（归到 *[MICVCHAN] 1.7 兼容修复*）、*Team Builders* 的 `method null`、以及一条被兼容修復模组跳过的 *RigorMortis* 旧补丁类。`Player.log.try10` 上从 3 组涨到 4 组（多认出 Team Builders），耗时 3.2–3.3 秒，与改前持平；1.6 那份 6388 条日志 2.1 秒。
+
+### 新增 — `scan_dll_behavior` 报告离线 DLL 行为形状
+
+- 新增 build MCP 工具：遍历目录下每个 DLL/.rimunity，对原始字节（Latin1 + UTF-16LE 字符串匹配）匹配起进程、注册表、网络下载、反射加载、原生网络 API、混淆器痕迹等 token。不加载、不执行、不解析 IL。
+- 强信号进独立证据桶；弱信号只加权。Harmony、引擎和常见第三方程序集豁免，单独计数。
+- 命中只是形状线索、不是判决：加壳/混淆会藏起 token，匹配干净也不等于模组安全。工具离线运行、不上传；可疑文件仍交本机 AV 或人工复核。
+
 ### 修复 — `suspect` 的 `top` 被夹在 5 条，多出来的根因根本看不见
 
 `topErrors` 原来写死 `Take(Math.Min(5, top))`，传 `top=20` 也只出 5 行；`typeFailures` 另有自己的 `Take(6)`。改之前那份 257 条报错的日志实际归成 41 组，但无论怎么传参只能看到 5 组——中间那些「只有 2 条的静态构造失败」和 `TypeLoadException` 永远露不出来。
