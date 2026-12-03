@@ -590,21 +590,70 @@ internal static class DiagnoseTools
             }
         }
 
+        // 补丁表只读得到 [HarmonyPatch] 特性写法，代码里手写 harmony.Patch(...) 的目标读不到（HarmonyMap 注释里写明的边界）。
+        // 装补丁失败时日志只给目标方法名，于是按「方法名以字符串形式出现在哪些模组的 DLL 里」再捞一遍；
+        // 「该模组另有名字带 Transpiler 的方法」只当旁证，输出里标 evidence 区分，别和补丁表混为一谈。
+        var mentionCache = new Dictionary<string, List<(string Id, string Mod, string Dll, bool Transpiler)>>(StringComparer.Ordinal);
+        List<(string Id, string Mod, string Dll, bool Transpiler)> MentionsOf(string target)
+        {
+            if (mentionCache.TryGetValue(target, out var cached)) return cached;
+            var res = new List<(string, string, string, bool)>();
+            var dot = target.LastIndexOf('.');
+            var method = dot > 0 ? target[(dot + 1)..] : target;
+            var typeName = dot > 0 ? target[..dot] : "";
+            var typeDot = typeName.LastIndexOf('.');
+            var typeSimple = typeDot >= 0 ? typeName[(typeDot + 1)..] : typeName;
+            if (method.Length >= 3)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in dlls)
+                {
+                    // 只扫本来就在补丁表里的 DLL：一个 [HarmonyPatch] 都没有的模组，手写 Patch 的概率低，
+                    // 不值得为它把整盘字节读一遍。
+                    if (!patchByDll.TryGetValue(d.Dll, out var entries) || entries.Count == 0) continue;
+                    var id = string.IsNullOrWhiteSpace(d.Mod.PackageId) ? d.Mod.Folder : d.Mod.PackageId;
+                    if (!seen.Add(id)) continue;
+                    byte[] bytes;
+                    try { bytes = File.ReadAllBytes(d.Dll); }
+                    catch { continue; }
+                    if (!HarmonyMap.ContainsName(bytes, method, lenient: true)) continue;
+                    var nm = string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name;
+                    res.Add((id, nm, d.Dll, HarmonyMap.LooksLikeTranspilerOf(d.Dll, typeSimple)));
+                }
+            }
+            mentionCache[target] = res;
+            return res;
+        }
+
         var patching = patchFailures
             .Select(pf =>
             {
-                var peers = new List<(string Mod, string PackageId, List<string> Kinds, int Patches)>();
+                var peers = new List<(string Mod, string PackageId, List<string> Kinds, int Patches, string Evidence, bool LikelyTranspiler)>();
                 if (byTarget.TryGetValue(pf.Target, out var modsHere))
                 {
                     foreach (var kv in modsHere)
                     {
                         if (string.Equals(kv.Key, pf.PatcherId, StringComparison.OrdinalIgnoreCase)) continue;
                         var nm = string.IsNullOrWhiteSpace(kv.Value.Mod.Name) ? kv.Value.Mod.Folder : kv.Value.Mod.Name;
-                        peers.Add((nm, kv.Key, kv.Value.Kinds.OrderBy(k => k, StringComparer.Ordinal).ToList(), kv.Value.Patches));
+                        peers.Add((nm, kv.Key, kv.Value.Kinds.OrderBy(k => k, StringComparer.Ordinal).ToList(), kv.Value.Patches, "patch-table", false));
                     }
                 }
-                peers = peers.OrderByDescending(p => p.Patches).Take(4).ToList();
                 var conflict = pf.Kinds.Contains("transpiler") && peers.Any(p => p.Kinds.Contains("transpiler"));
+                if (!conflict)
+                {
+                    foreach (var m in MentionsOf(pf.Target))
+                    {
+                        if (string.Equals(m.Id, pf.PatcherId, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (peers.Any(p => string.Equals(p.PackageId, m.Id, StringComparison.OrdinalIgnoreCase))) continue;
+                        peers.Add((m.Mod, m.Id, new List<string>(), 0, "dll-strings", m.Transpiler));
+                    }
+                    conflict = pf.Kinds.Contains("transpiler") && peers.Any(p => p.Evidence == "dll-strings" && p.LikelyTranspiler);
+                }
+                peers = peers
+                    .OrderByDescending(p => p.Evidence == "patch-table")
+                    .ThenByDescending(p => p.LikelyTranspiler)
+                    .ThenByDescending(p => p.Patches)
+                    .Take(4).ToList();
                 return new
                 {
                     line = pf.Line,
@@ -616,7 +665,15 @@ internal static class DiagnoseTools
                     patcherFrame = pf.PatcherFrame,
                     errorType = pf.ErrorType,
                     error = pf.Error,
-                    alsoPatchedBy = peers.Select(p => new { mod = p.Mod, packageId = p.PackageId, kinds = p.Kinds, patches = p.Patches }).ToList(),
+                    alsoPatchedBy = peers.Select(p => new
+                    {
+                        mod = p.Mod,
+                        packageId = p.PackageId,
+                        kinds = p.Kinds,
+                        patches = p.Patches,
+                        evidence = p.Evidence,
+                        likelyTranspiler = p.LikelyTranspiler
+                    }).ToList(),
                     transpilerConflict = conflict
                 };
             })
@@ -640,9 +697,10 @@ internal static class DiagnoseTools
         if (patching.Count > 0)
         {
             var p = patching[0];
-            var rivalTrans = string.Join("、", p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler")).Select(x => x.mod));
+            var rivals = p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler") || x.likelyTranspiler).ToList();
+            var byString = rivals.Any(x => x.evidence == "dll-strings");
             patchVerdict = $"补丁安装阶段就失败：{p.patcher} 在给 {p.target} 装 {string.Join("/", p.kinds)} 时报 {p.errorType}"
-                + (p.transpilerConflict ? $"，同一处 {rivalTrans} 也在补 transpiler" : "");
+                + (p.transpilerConflict ? $"，同一处 {string.Join("、", rivals.Select(x => x.mod))} 也在补 transpiler" + (byString ? "（据 DLL 字符串推断）" : "") : "");
         }
 
         if (sigs.Count == 0 && patching.Count == 0)
@@ -651,10 +709,28 @@ internal static class DiagnoseTools
         {
             var p = patching[0];
             next.Add($"这不是运行时抛出来的错，而是补丁装进去的时候方法体就不合法：日志写着 {p.patcher} 在给 {p.target} 装 {string.Join("/", p.kinds)}，装的过程中就 {p.errorType}" + (p.error.Length > 0 ? $"（{p.error}）" : "") + "。");
+            var rivals = p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler") || x.likelyTranspiler).ToList();
             if (p.transpilerConflict)
-                next.Add($"同一处 {string.Join("、", p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler")).Select(x => x.mod))} 也在改 transpiler。两个 transpiler 都假设「我拿到的是原版 IL」，谁后装谁就把对方塞进去的指令喂错类型。先停一个跑一次确认是这一对；两边都要留，只能改其中一个的匹配条件，加个 Prepare 或收紧它认的指令。");
+            {
+                var byTable = rivals.Where(x => x.evidence == "patch-table").Select(x => x.mod).ToList();
+                var byString = rivals.Where(x => x.evidence == "dll-strings").Select(x => x.mod).ToList();
+                var who = byTable.Count > 0
+                    ? $"补丁表里 {string.Join("、", byTable)} 也在写 transpiler"
+                    : $"补丁表里读不到它（它在代码里手写 harmony.Patch 注册，特性扫不到），但 {string.Join("、", byString)} 的 DLL 里有这个方法名，而且它有一个挂在「名字带目标类型名」的类上、名叫 Transpiler 的方法";
+                next.Add($"{who}。两个 transpiler 都假设「我拿到的是原版 IL」，谁后装谁就把对方塞进去的指令喂错类型。先停一个跑一次确认是这一对；两边都要留，只能改其中一个的匹配条件，或者用它自己的设置开关把这条补丁关掉。");
+                if (byString.Count > 0)
+                    next.Add("这份名单是按「方法名出现在哪些 DLL 的字符串里」倒推的，不是补丁表给的：能说明「这个模组的程序集里提到了这个方法」，不能证明它一定装在自己的 transpiler 里，停用一次才算定案。");
+                var loose2 = p.alsoPatchedBy.Where(x => x.evidence == "dll-strings" && !x.likelyTranspiler).Select(x => x.mod).ToList();
+                if (loose2.Count > 0)
+                    next.Add($"另外 {string.Join("、", loose2)} 的 DLL 里也出现了这个方法名，但找不到对应的 Transpiler 方法——多半只是调用或读取，别一起停。");
+            }
             else
+            {
                 next.Add($"补丁表里没有别人补 {p.target}（或者补它的人这次没启用），先怀疑它自己的 transpiler 没跟上 1.7：看它有没有新版本，没有就停掉它跑一次，确认这条报错消失。");
+                var loose = p.alsoPatchedBy.Where(x => x.evidence == "dll-strings" && !x.likelyTranspiler).Select(x => x.mod).ToList();
+                if (loose.Count > 0)
+                    next.Add($"另外 {string.Join("、", loose)} 的 DLL 里也出现了这个方法名，但它没有 Transpiler 方法——可能只是调用或读取，不足以认定抢同一个补丁，别当结论用。");
+            }
             next.Add("注意这类报错的后果是「该方法从此不可调用」——不是警告，是每次走到那段逻辑都会再抛一次。");
         }
         else if (annotated.Count > 0)
@@ -1704,7 +1780,10 @@ internal static class DiagnoseTools
             {
                 // 到底哪些子目录会被加载：有 LoadFolders.xml 就按它给当前版本列的子目录来，
                 // 没有就按老规矩——根目录 + 当前版本目录，别的版本目录是旧版本遗留，不算。
+                // 但游戏在「没有当前版本目录」时会回退到不高于当前版本的最高版本目录（AnomalyPatch 只发
+                // 1.5/1.6 却声明支持 1.7，1.7 上跑的就是 1.6 那份 DLL），这里必须跟上，否则整类模组看不见。
                 var allowed = AllowedSections(m, version);
+                var fallback = allowed == null ? FallbackVersionDir(m.Dir, version) : null;
                 foreach (var f in ModDlls(m.Dir))
                 {
                     var rel = Path.GetRelativePath(m.Dir, f).Replace('/', '\\');
@@ -1714,6 +1793,8 @@ internal static class DiagnoseTools
                         if (part == version || !IsVersionDir(part)) continue;
                         // 别的版本目录：只有 LoadFolders 明确给当前版本列了这个目录，才认为会被加载。
                         if (allowed != null && allowed.Any(a => a == part || a.StartsWith(part + "\\", StringComparison.OrdinalIgnoreCase)))
+                            continue;
+                        if (fallback != null && string.Equals(part, fallback, StringComparison.OrdinalIgnoreCase))
                             continue;
                         drop = true;
                         break;
@@ -1761,6 +1842,42 @@ internal static class DiagnoseTools
         foreach (var c in name)
             if (c != '.' && (c < '0' || c > '9')) return false;
         return true;
+    }
+
+    /// <summary>
+    /// 没有当前版本目录时，游戏实际会加载哪个版本目录：不高于当前版本的最高一个。
+    /// 例：只发 1.5/1.6 却声明支持 1.7 的模组，1.7 上跑的就是 1.6 那份 DLL。没有可回退的返回 null。
+    /// </summary>
+    private static string? FallbackVersionDir(string modDir, string version)
+    {
+        try
+        {
+            var dirs = Directory.EnumerateDirectories(modDir)
+                .Select(d => Path.GetFileName(d))
+                .Where(n => !string.IsNullOrEmpty(n) && IsVersionDir(n!))
+                .Select(n => n!)
+                .ToList();
+            if (dirs.Count == 0) return null;
+            if (dirs.Any(d => string.Equals(d, version, StringComparison.OrdinalIgnoreCase))) return null;
+            var target = VersionKey(version);
+            if (target == null) return null;
+            return dirs
+                .Select(d => (Dir: d, Key: VersionKey(d)))
+                .Where(x => x.Key != null && x.Key < target)
+                .OrderByDescending(x => x.Key)
+                .Select(x => x.Dir)
+                .FirstOrDefault();
+        }
+        catch { return null; }
+    }
+
+    private static int? VersionKey(string name)
+    {
+        if (name.Length > 0 && (name[0] == 'v' || name[0] == 'V')) name = name[1..];
+        var parts = name.Split('.');
+        if (parts.Length != 2) return null;
+        if (!int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor)) return null;
+        return major * 100 + minor;
     }
 
     /// <summary>

@@ -127,9 +127,72 @@ public static class HarmonyMap
         return found;
     }
 
-    private static bool ContainsName(byte[] bytes, string name)
+    /// <summary>
+    /// 同 <see cref="FindInMods"/>，但一个名字命中多个模组时全部返回（名字 → 出处列表，按遇到顺序）。
+    /// 用来找回「补丁表里读不到、但确实在碰这个方法」的模组：它们在代码里手写 harmony.Patch(...)，
+    /// 目标方法名只能以字符串形式留在 DLL 里。
+    /// </summary>
+    public static Dictionary<string, List<string>> FindAllInMods(IReadOnlyList<(string Dll, string Label)> dlls, IReadOnlyCollection<string> needles)
+    {
+        var pending = new HashSet<string>(needles, StringComparer.Ordinal);
+        var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (dll, label) in dlls)
+        {
+            if (pending.Count == 0) break;
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(dll); }
+            catch { continue; }
+
+            foreach (var n in pending.ToList())
+            {
+                if (!ContainsName(bytes, n)) continue;
+                if (!found.TryGetValue(n, out var labels)) found[n] = labels = new List<string>();
+                if (!labels.Contains(label, StringComparer.OrdinalIgnoreCase)) labels.Add(label);
+                // 同一个模组的多份 DLL 还要继续看，所以这里不从 pending 里删
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// 该 DLL 里有没有「挂在名字像目标类型的那个类上、名字带 Transpiler」的方法。
+    /// 例：AnomalyPatch 的 Patch_Pawn_RelationsTracker.Transpiler —— 它是在代码里手写 harmony.Patch 注册的，
+    /// 特性扫不到，但类型名把目标带上了，可以作为「它在给这个方法写 transpiler」的旁证。
+    /// 只看元数据，不加载、不执行。
+    /// </summary>
+    public static bool LooksLikeTranspilerOf(string dll, string targetTypeName)
+    {
+        if (string.IsNullOrEmpty(targetTypeName)) return false;
+        try
+        {
+            using var fs = File.OpenRead(dll);
+            using var pe = new PEReader(fs);
+            if (!pe.HasMetadata) return false;
+            var mr = pe.GetMetadataReader();
+            foreach (var handle in mr.MethodDefinitions)
+            {
+                var md = mr.GetMethodDefinition(handle);
+                var name = mr.GetString(md.Name);
+                if (!name.Contains("Transpiler", StringComparison.Ordinal)) continue;
+                var declType = mr.GetTypeDefinition(md.GetDeclaringType());
+                var typeName = mr.GetString(declType.Name);
+                if (typeName.Contains(targetTypeName, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        catch { /* 读不了就当没有 */ }
+        return false;
+    }
+
+    /// <summary>
+    /// 原始字节里有没有这个名字。lenient=true 时不做标识符边界判断——.NET 的 #US 堆里字符串前面是长度前缀，
+    /// 那个字节有时正好是数字字符，边界判断会把真命中判成「更长的名字」而漏掉（AnomalyPatch 就栽在这）。
+    /// </summary>
+    public static bool ContainsName(byte[] bytes, string name, bool lenient = false)
     {
         if (name.Length < 3) return false;
+        if (lenient)
+            return FindBytesRaw(bytes, Encoding.Unicode.GetBytes(name))
+                || FindBytesRaw(bytes, Encoding.UTF8.GetBytes(name));
         return FindBytes(bytes, Encoding.Unicode.GetBytes(name), 2)
             || FindBytes(bytes, Encoding.UTF8.GetBytes(name), 1);
     }
@@ -153,6 +216,27 @@ public static class HarmonyMap
             if (!ok) continue;
             if (HasNameCharBefore(hay, i, stride) || HasNameCharAfter(hay, i + needle.Length, stride)) continue;
             return true;
+        }
+        return false;
+    }
+
+    /// <summary>纯子串查找，不做任何边界判断。元数据 #US 堆里的字符串前面是长度前缀字节，
+    /// 那个字节可能是数字字符，边界判断会把真命中当成「更长的名字」漏掉，所以给旁证用这条路。</summary>
+    private static bool FindBytesRaw(byte[] hay, byte[] needle)
+    {
+        if (needle.Length == 0 || hay.Length < needle.Length) return false;
+        var limit = hay.Length - needle.Length;
+        for (var i = 0; i <= limit; i++)
+        {
+            if (hay[i] != needle[0]) continue;
+            var ok = true;
+            for (var j = 1; j < needle.Length; j++)
+            {
+                if (hay[i + j] == needle[j]) continue;
+                ok = false;
+                break;
+            }
+            if (ok) return true;
         }
         return false;
     }

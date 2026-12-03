@@ -20,6 +20,20 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — mods that only ship an older version folder were invisible, and the second transpiler stayed unnamed
+
+Two bugs sat behind the same symptom: `suspect` said `transpilerConflict: false` about a conflict that was really there.
+
+**The mod was not in the scan at all.** `ActiveDlls` kept the mod root plus a folder named exactly after the running version, and dropped every other version folder as legacy. But the game falls back to the highest folder *not above* the current version, which is how a mod declaring 1.7 support while shipping only `1.5`/`1.6` assemblies runs its `1.6` DLL. `FallbackVersionDir` now returns that folder and `ActiveDlls` keeps it, so the patch index grew from 470 to 646 DLLs on the 636-mod install — 176 assemblies that had never been indexed.
+
+**The patch was not in the patch table.** Static extraction reads `[HarmonyPatch]` attributes only; a mod that calls `harmony.Patch(..., transpiler: ...)` from its own constructor leaves no attribute to read. The install-failure line, however, does name the target method, so `alsoPatchedBy` gains a second source: which enabled mods' assemblies contain that method name as a string.
+
+- Each `alsoPatchedBy` entry now carries `evidence: "patch-table" | "dll-strings"`, and `verdict`/`next` say which one they are relying on instead of presenting an inference as a table lookup.
+- **`likelyTranspiler` had to be narrowed.** The first rule — "this DLL has a method whose name contains `Transpiler`" — flagged More Faction Interaction (Continued), which merely calls the method. It now requires a method named `*Transpiler*` declared on a type whose name contains the target's type name (`Patch_Pawn_RelationsTracker.Transpiler` on `RimWorld.Pawn_RelationsTracker`), which is exactly how AnomalyPatch registers by hand.
+- **The byte search had a false-negative of its own**: identifier-boundary checks assume the name starts on a character boundary, but a .NET metadata `#US` heap prefixes each string with a length byte that can be an ASCII digit (`0x38` is `"8"`), so a real hit was rejected as "part of a longer name". The evidence path now searches raw bytes; the Def-name path keeps the boundary check.
+
+Result on the real `Player-prev.log`: `alsoPatchedBy` names `1trickPwnyta's Anomaly Patch` (`dll-strings`, `likelyTranspiler: true`), `transpilerConflict` is `true`, and More Faction Interaction is listed separately with `likelyTranspiler: false` plus a line saying not to disable it. `suspect` runs in ~3.5 s on a 12.5k-line log.
+
 ### Added — `suspect` reads the patching stage, where a patch breaks before it ever runs
 
 The one failure mode where the log names the culprit outright used to be invisible to `suspect`. A Harmony install that fails prints

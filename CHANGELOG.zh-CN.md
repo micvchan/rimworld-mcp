@@ -22,6 +22,20 @@
 
 ## [Unreleased]
 
+### 修复 — 只发旧版本目录的模组整个看不见，抢同一处的另一方也叫不出名字
+
+同一个现象背后是两个 bug：明明存在的冲突，`suspect` 报 `transpilerConflict: false`。
+
+**那个模组根本没进扫描。** `ActiveDlls` 只认模组根目录和「名字正好等于当前版本」的子目录，别的版本目录一律当旧版本遗留丢掉。但游戏在没有当前版本目录时会回退到「不高于当前版本的最高那个」——这正是「About 声明支持 1.7、却只发 `1.5`/`1.6` 程序集」的模组能在 1.7 上跑起来的原因。新增 `FallbackVersionDir` 找出那个目录，`ActiveDlls` 把它留下，补丁索引在这台 636 模组的机器上从 470 涨到 **646** 个 DLL，也就是 176 个此前从没被索引过的程序集。
+
+**那条补丁不在补丁表里。** 静态提取只读 `[HarmonyPatch]` 特性；在构造函数里手写 `harmony.Patch(..., transpiler: ...)` 的模组自然什么特性都没有。但装补丁失败那行日志点了目标方法名，于是 `alsoPatchedBy` 多了第二个来源：哪些启用模组的程序集里出现了这个方法名的字符串。
+
+- 现在每条 `alsoPatchedBy` 都带 `evidence: "patch-table" | "dll-strings"`，`verdict`/`next` 会说明自己靠的是哪一路，不再把推断说成查表结果。
+- **`likelyTranspiler` 必须收紧。** 最初的规则是「这个 DLL 里有名字带 `Transpiler` 的方法」，结果命中了只是调用该方法的 More Faction Interaction (Continued)。现在要求那个 `*Transpiler*` 方法挂在「类型名里含目标类型名」的类上（`Patch_Pawn_RelationsTracker.Transpiler` 对 `RimWorld.Pawn_RelationsTracker`）——AnomalyPatch 手写注册的正是这个形状。
+- **字节搜索自己也有个假阴性**：按标识符边界判断的前提是名字从字符边界开始，可 .NET 元数据 `#US` 堆里每个字符串前面是长度前缀字节，那个字节可能正好是 ASCII 数字（`0x38` 就是 `"8"`），真命中被判成「更长的名字的一部分」丢掉。旁证这条路改成裸字节搜索，Def 名那条路保留边界判断。
+
+拿真实 `Player-prev.log` 实测：`alsoPatchedBy` 点名 `1trickPwnyta's Anomaly Patch`（`dll-strings`、`likelyTranspiler: true`），`transpilerConflict` 为 `true`；More Faction Interaction 单独列出、`likelyTranspiler: false`，并附一句「别一起停」。12.5k 行的日志跑完约 3.5 秒。
+
 ### 新增 — `suspect` 听得见「装补丁的时候就炸」
 
 有一类报错，日志自己直接点名了凶手，以前却是盲区。Harmony 装补丁失败时会打：
