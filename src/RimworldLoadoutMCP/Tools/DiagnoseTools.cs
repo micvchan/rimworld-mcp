@@ -37,7 +37,7 @@ internal static class DiagnoseTools
         [Description("是否顺便检查最新存档与当前配置，默认 true")] bool includeSave = true,
         [Description("是否比对内容指纹台账，默认 true（没台账时只提示，不算问题）")] bool includeFingerprint = true,
         [Description("要不要连深层检查一起跑：off（默认）/ defs（存档 Def 对账，约 10 秒）/ patches（补丁重叠，约 3 秒）/ both（两项都跑）。开了要读存档 XML 和所有启用模组的 DLL")] string deep = "off",
-        [Description("是否顺带看一眼最近的日志：报错总数、加载不了的类型、装补丁就失败的补丁类，默认 true，约 1 秒；要归因到具体模组用 suspect")] bool includeLog = true,
+        [Description("是否顺带看一眼最近的日志：报错总数、加载不了的类型、装补丁就失败的补丁类，并把能对上的落到已启用模组上，默认 true，约 1 秒；更细的归属（补丁类短名反查、只被提到过的模组）用 suspect")] bool includeLog = true,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -160,7 +160,7 @@ internal static class DiagnoseTools
         // ⑤ 日志：只看已有的那份 Player.log，不加载模组、不读 DLL，只做「这次启动有没有硬伤」的粗判
         if (includeLog)
         {
-            var (logSection, logWarning, logNext) = LogDigest(r, version, top);
+            var (logSection, logWarning, logNext) = LogDigest(r, version, top, cat);
             if (logSection != null)
             {
                 sections.Add(logSection);
@@ -323,7 +323,7 @@ internal static class DiagnoseTools
     /// 不做模组归属（那要读全部 DLL，留给 suspect），但把「加载不了的类型」和「装补丁就失败的补丁类」
     /// 直接摆出来——不摆出来的话，人根本不知道该去查哪个模组。
     /// </summary>
-    private static (object? Section, bool Warning, string? Next) LogDigest(string r, string version, int top)
+    private static (object? Section, bool Warning, string? Next) LogDigest(string r, string version, int top, LoadoutCatalog cat)
     {
         var resolved = ResolveSuspectLogEx(r, version, null);
         if (resolved == null || string.IsNullOrEmpty(resolved.Value.Path)) return (null, false, null);
@@ -354,6 +354,40 @@ internal static class DiagnoseTools
         }
 
         var installFailures = ParsePatchFailures(lines);
+
+        // 归因：日志只点名类型或标签，落到模组靠两条线索——程序集文件名、模组名/目录名。
+        // 这里不读 DLL 字节（那是 suspect 的活），只比文件名和名字，快且够用。
+        var dlls = ActiveDlls(cat, version);
+        string ByAssembly(string asm)
+        {
+            if (asm.Length == 0) return "";
+            foreach (var d in dlls)
+                if (Path.GetFileNameWithoutExtension(d.Dll).Equals(asm, StringComparison.OrdinalIgnoreCase))
+                    return string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name;
+            return "";
+        }
+        string AttributeToMod(string? typeName, string? other)
+        {
+            if (!string.IsNullOrWhiteSpace(typeName))
+            {
+                var hit = ByAssembly(typeName.Split('.')[0]);
+                if (hit.Length > 0) return hit;
+            }
+            if (string.IsNullOrWhiteSpace(other)) return "";
+            var root = other.Split('/', ':', ']')[0].Trim();
+            var byAsm = ByAssembly(root);
+            if (byAsm.Length > 0) return byAsm;
+            var label = NormKey(root);
+            if (label.Length < 3) return "";
+            foreach (var d in dlls)
+            {
+                var nm = NormKey(string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name);
+                if (nm.Contains(label, StringComparison.Ordinal))
+                    return string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name;
+            }
+            return "";
+        }
+
         var harmony = new List<HarmonyFailure>();
         foreach (var h in ParseHarmonyFailures(lines))
         {
@@ -363,9 +397,13 @@ internal static class DiagnoseTools
             harmony.Add(h);
         }
 
+        // 「已被兼容修复模组跳过」的那几条不是当前故障：单独计数，不进明细也不抬判定
+        var skipped = harmony.Where(x => x.Kind == "skipped").ToList();
+        harmony = harmony.Where(x => x.Kind != "skipped").ToList();
+
         // 日志太旧就别抬判定：它描述的是上次启动，不是现在这批模组
         var stale = DateTime.Now - modified > TimeSpan.FromDays(2);
-        var hard = installFailures.Count + harmony.Count(x => x.Kind != "skipped");
+        var hard = installFailures.Count + harmony.Count;
         var half = Math.Max(1, top / 2);
 
         var topItems = new List<object>();
@@ -376,15 +414,16 @@ internal static class DiagnoseTools
                 what = h.PatchType.Length > 0 ? h.PatchType + "." + h.PatchMethod
                      : h.Owner.Length > 0 ? h.Owner
                      : "(日志没写补丁类)",
+                mod = AttributeToMod(h.PatchType, h.Owner),
                 owner = h.Owner,
                 target = h.Target,
                 count = h.Count,
                 detail = h.Reason
             });
         foreach (var p in installFailures.Take(2))
-            topItems.Add(new { kind = "patching", what = p.PatcherFrame, target = p.Target, count = 1, detail = p.Error });
+            topItems.Add(new { kind = "patching", what = p.PatcherFrame, mod = p.PatcherMod, target = p.Target, count = 1, detail = p.Error });
         foreach (var t in types.OrderByDescending(x => x.Count).Take(half))
-            topItems.Add(new { kind = "type_" + t.Kind, what = t.Type, target = t.Assembly, count = t.Count, detail = "" });
+            topItems.Add(new { kind = "type_" + t.Kind, what = t.Type, mod = AttributeToMod(t.Type, t.Assembly), target = t.Assembly, count = t.Count, detail = "" });
 
         var section = new
         {
@@ -394,8 +433,8 @@ internal static class DiagnoseTools
                 ? $"日志是 {modified:MM-dd HH:mm} 的，只作参考：{sigs.Count} 条报错"
                 : sigs.Count == 0
                     ? "这份日志里没有报错"
-                    : $"{sigs.Count} 条报错：{types.Count} 组类型加载失败、{harmony.Count(x => x.Kind != "skipped")} 组装补丁时就失败",
-            counts = new { errors = sigs.Count, typeFailures = types.Count, harmonyFailures = harmony.Count, patchInstallFailures = installFailures.Count },
+                    : $"{sigs.Count} 条报错：{types.Count} 组类型加载失败、{harmony.Count} 组装补丁时就失败",
+            counts = new { errors = sigs.Count, typeFailures = types.Count, harmonyFailures = harmony.Count, harmonySkipped = skipped.Count, patchInstallFailures = installFailures.Count },
             path = logPath,
             modified = modified.ToString("yyyy-MM-dd HH:mm:ss"),
             stale,
@@ -404,7 +443,7 @@ internal static class DiagnoseTools
 
         string? nextText = null;
         if (!stale && hard > 0)
-            nextText = $"日志里有 {types.Count} 组类型加载失败、{harmony.Count(x => x.Kind != "skipped")} 组装补丁就失败——这两种没落到模组身上之前没法动手，跑 suspect 拿归属。";
+            nextText = $"日志里有 {types.Count} 组类型加载失败、{harmony.Count} 组装补丁就失败——这两种没落到模组身上之前没法动手，跑 suspect 拿归属。";
         return (section, !stale && hard > 0, nextText);
     }
 
@@ -1109,6 +1148,7 @@ internal static class DiagnoseTools
                 typePresent = t.TypePresent
             }).ToList(),
             harmonyFailureGroups = harmonyFailures.Count,
+            harmonySkipped = harmonyFailures.Count(h => h.Kind == "skipped"),
             harmonyFailures = harmonyFailures
                 .OrderByDescending(h => h.Count)
                 .Take(Math.Clamp(top, 1, 50))
@@ -1706,6 +1746,7 @@ internal static class DiagnoseTools
         var list = new List<HarmonyFailure>();
         for (var i = 0; i < lines.Count; i++)
         {
+            var raw = lines[i].Trim();
             var t = StripLogPrefix(lines[i]);
             // 不要求前面带 HarmonyException：RimArcho 和几个模组自己会把这句话包在别的异常里
             const string marker = "Patching exception in method";
@@ -1738,15 +1779,8 @@ internal static class DiagnoseTools
             }
             // JSON 日志里常是「[TeamBuilders] PatchAll warning: …」，模组自己打的标签就是唯一的归属线索。
             // 前面可能还叠着 RimArcho / Verse 的标签（「[Verse] [TeamBuilders] …」），取最靠里的那个。
-            if (f.Owner.Length == 0)
-            {
-                var prefix = System.Text.RegularExpressions.Regex.Match(t, @"^(?<tags>(?:\[[^\]]{2,40}\]\s*)+)");
-                if (prefix.Success)
-                {
-                    var inner = System.Text.RegularExpressions.Regex.Matches(prefix.Groups["tags"].Value, @"\[(?<tag>[^\]]{2,40})\]");
-                    if (inner.Count > 0) f.Owner = inner[^1].Groups["tag"].Value.Trim();
-                }
-            }
+            // StripLogPrefix 会吃掉行首那一个 [Tag]，所以标签得从原始行上取
+            if (f.Owner.Length == 0) f.Owner = LeadingTag(raw);
             // 连标签都没有时，逆着看栈帧：「at TeamBuild.Mod_TeamBuild..ctor」里的命名空间就是模组的程序集名
             if (f.Owner.Length == 0)
             {
@@ -1974,6 +2008,32 @@ internal static class DiagnoseTools
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{1,2}:\d{2}:\d{2}\s+\[[IWED]\]\s+\S*\s*", "");
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[(ERROR|Error|WARN|Warning)\]\s*", "");
         return s.Trim();
+    }
+
+    /// <summary>只留字母数字并转小写：比模组名 / 目录名 / 标签时用，`[TeamBuilders]` 能对上 Team Builders。</summary>
+    private static string NormKey(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length);
+        foreach (var c in s) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+        return sb.ToString();
+    }
+
+    /// <summary>行首连着写的 [Tag]，取最里面那个（`[Verse] [TeamBuilders] …` → TeamBuilders）。</summary>
+    private static string LeadingTag(string raw)
+    {
+        var s = raw.Trim();
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{4}-\d{2}-\d{2}[ T][\d:.,]+\s+(ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\s*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var prefix = System.Text.RegularExpressions.Regex.Match(s, @"^(?<tags>(?:\[[^\]]{1,40}\]\s*)+)");
+        if (!prefix.Success) return "";
+        var inner = System.Text.RegularExpressions.Regex.Matches(prefix.Groups["tags"].Value, @"\[(?<tag>[^\]]{1,40})\]");
+        for (var i = inner.Count - 1; i >= 0; i--)
+        {
+            var tag = inner[i].Groups["tag"].Value.Trim();
+            if (tag.Equals("ERROR", StringComparison.OrdinalIgnoreCase) || tag.Equals("WARN", StringComparison.OrdinalIgnoreCase) ||
+                tag.Equals("WARNING", StringComparison.OrdinalIgnoreCase) || tag.Equals("INFO", StringComparison.OrdinalIgnoreCase)) continue;
+            return tag;
+        }
+        return "";
     }
 
     private static string CleanHead(string t)

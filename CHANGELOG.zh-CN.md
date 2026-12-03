@@ -22,6 +22,11 @@
 
 ## [Unreleased]
 
+### 修复 — 模组自己打标签时，归属不会再丢
+
+- 模组自己写的那行 `[TeamBuilders] PatchAll warning: …` 没有时间戳，`StripLogPrefix` 会先吃掉行首那一个 `[Tag]`，等 Harmony 解析器拿到时标签已经没了，整组归属变成空（1.6 那份日志就是这样）。现在先从原始行取标签、取最里面那个；只有完全没有标签时才退回栈帧。
+- `harmonySkipped` 单独报。`counts.harmonyFailures` 不再把「兼容修复模组已经跳过」的条目混进去，`log` 节也不把它们放进 `top`，抬头和明细因此对得上。
+- `full_check` 的 `log` 节现在能归就归：装补丁失败与类型加载失败先按程序集文件名、再按模组名/目录名落到已启用模组上，一次调用就能回答「是谁」，不必再跑 `suspect`；耗时从约 0.8 秒涨到约 1.2 秒。
 ### 新增 — `suspect` 说出「哪条补丁在装的时候就失败了」，并把 `full_check` 接上日志
 
 以前只认 `Error during patching X :: Sig with: …` 这一种安装失败。Harmony 自己抛的 `HarmonyException: Patching exception in method …` 完全看不见——栈里全是 `0Harmony` 与 CLR 基础设施，按「谁在补这个方法」推不出人，可日志那一行其实已经点名了补丁类和目标方法。

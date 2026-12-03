@@ -20,6 +20,11 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — the owner no longer goes missing when a mod prints its own tag
+
+- Mods that write `[TeamBuilders] PatchAll warning: …` with no timestamp lost that tag: `StripLogPrefix` eats one leading `[Tag]` before the Harmony parser sees the line, so the group came out with an empty owner (the 1.6 sample did exactly this). The tag is now read off the raw line first, innermost wins, and the stack-frame fallback only runs when there is no tag at all.
+- `harmonySkipped` is reported on its own. `counts.harmonyFailures` no longer mixes in entries a compat fix already skips, and the `log` section keeps them out of `top` as well, so the headline and the rows agree.
+- `full_check`'s `log` section now attributes what it can: install-time and type-load failures are matched to enabled mods by assembly file name, then by mod name / folder. One call answers "whose" instead of pointing at `suspect`; cost went from ~0.8 s to ~1.2 s.
 ### Added — `suspect` names the patch that failed while being installed, and `full_check` now reads the log
 
 Only `Error during patching X :: Sig with: …` used to count as an install failure. Harmony's own `HarmonyException: Patching exception in method …` was invisible — its stack is all `0Harmony` and CLR frames, so "who patched this method" has nothing to bite on, even though the log line already names the patch class and the target.
