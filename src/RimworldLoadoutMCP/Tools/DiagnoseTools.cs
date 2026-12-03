@@ -634,8 +634,15 @@ internal static class DiagnoseTools
 
         var modsDir = Path.Combine(verDir, "Mods");
         var modsDirOk = Directory.Exists(modsDir);
-        Add("mods_dir", modsDirOk ? "ok" : "warn",
-            modsDirOk ? $"{modsDir}，{Directory.EnumerateDirectories(modsDir).Count()} 个子目录" : $"没有 {modsDir}",
+        var modsSubdirs = -1;
+        if (modsDirOk)
+        {
+            try { modsSubdirs = Directory.EnumerateDirectories(modsDir).Count(); } catch { modsSubdirs = -1; }
+        }
+        Add("mods_dir", modsDirOk && modsSubdirs >= 0 ? "ok" : "warn",
+            !modsDirOk ? $"没有 {modsDir}"
+                : modsSubdirs < 0 ? $"{modsDir}（目录在，但读不了：权限或占用）"
+                : $"{modsDir}，{modsSubdirs} 个子目录",
             modsDirOk ? null : "版本 Mods 目录不存在：模组可能全在工坊目录，或者这套安装把 Mods 放在别处。");
 
         try
