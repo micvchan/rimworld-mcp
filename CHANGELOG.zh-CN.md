@@ -22,6 +22,23 @@
 
 ## [Unreleased]
 
+### 新增 — `suspect` 听得见「装补丁的时候就炸」
+
+有一类报错，日志自己直接点名了凶手，以前却是盲区。Harmony 装补丁失败时会打：
+
+```
+Error during patching RimWorld.Pawn_RelationsTracker :: Single SecondaryLovinChanceFactor(Verse.Pawn)
+  with: pre  | post: Void SecondaryLovinChanceFactorPostfix(...) | trans: IEnumerable<CodeInstruction> ...
+```
+
+它下面那串栈全是 `HarmonyMod` / `HarmonyLib` / CLR 的帧，按「排除基础设施」的口径一个都不剩；而这一行本身又不含「Exception」字样，签名解析直接跳过了它。
+
+- **`patching[]`** —— 每次安装失败一条：`target`、`signature`、`kinds`（只算真挂上的那几种，Harmony 在没有 prefix 时会打一个空的 `pre` 标签）、`errorType`、`error`，以及 `patcher`——拿栈里第一个帧的命名空间根去对已启用模组的程序集名（`AlienRace.AlienHarmony` → `AlienRace.dll` → Humanoid Alien Races）。`alsoPatchedBy` 列出同一条目标上的其它启用模组，`transpilerConflict` 在其中也有人补 transpiler 时为真。
+- **verdict 与 `next` 优先说这个**：两个 transpiler 改同一条指令，各自都假设「我拿到的是原版 IL」，谁后装谁就把对方塞进去的调用喂错参数类型。提示直接让人停一个再跑，而不是从头二分。
+- **`IsErrorHead` 改成先剥 `时间戳 + 级别 + [Tag]` 再判断**——以前是拿原始行判断，于是 `Error during patching …` 永远匹配不上，而 `Exception in SetupToils for pawn …` 能匹配纯属侥幸（时间戳里正好有冒号）。现在这两类都是显式认的，Verse 那几条不带 Exception 类名的兜底文案也写进了规则。
+
+拿真实 `Player-prev.log` 实测：工具现在会说「Humanoid Alien Races 正在给 `RimWorld.Pawn_RelationsTracker.SecondaryLovinChanceFactor` 装 postfix+transpiler 时被 JIT 拒收」——这一串手查时开了一整轮 ILSpy 才对上。`ArchoMonitor.log`（JSON-lines、没有安装失败）结论不变。
+
 ### 新增 — 四个工具，回答「那我现在该干什么」
 
 - **`full_check`**（loadout，21 个工具）——一次调用跑完第一个问题真正需要的四件事：排序、packageId 顶替、内容指纹、最新存档。返回 `level`（`blocking` / `review` / `clean`）、每项一段摘要，以及排好序的 `next`。维护者这台 1.7 上：813 ms，`blocking`，排序硬错误 2 条、警告 1 条、例外 1 条、顶替 218 组、无指纹台账、最新存档 `安哈特.rws` 631 个模组匹配。每段走的都是对应单工具同一份代码，数字不会两处不一致。

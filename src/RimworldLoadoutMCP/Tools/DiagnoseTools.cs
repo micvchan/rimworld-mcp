@@ -341,6 +341,7 @@ internal static class DiagnoseTools
         }
 
         var sigs = ParseErrorSignatures(lines);
+        var patchFailures = ParsePatchFailures(lines);
         var frameWeights = new Dictionary<string, double>(StringComparer.Ordinal);  // Type.Method -> 加权分
         var frameBestDepth = new Dictionary<string, int>(StringComparer.Ordinal);  // 最靠栈顶出现在第几帧
         var frameSigs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -566,6 +567,63 @@ internal static class DiagnoseTools
             })
             .ToList();
 
+        // 装补丁阶段就失败：从这里反查「谁在装」，再和补丁表比对「同一处还有谁在补」
+        foreach (var pf in patchFailures)
+        {
+            foreach (var fr in pf.Frames)
+            {
+                if (IsEngineFrame(fr.Type)) continue;
+                if (!TryResolveTypeOwner(fr.Type, dlls, out var owner, out var ownerName)) continue;
+                pf.PatcherFrame = fr.Type;
+                pf.PatcherMod = ownerName;
+                pf.PatcherId = owner == null ? "" : (string.IsNullOrWhiteSpace(owner.PackageId) ? owner.Folder : owner.PackageId);
+                break;
+            }
+            if (pf.PatcherFrame.Length == 0)
+            {
+                var first = pf.Frames.FirstOrDefault(f => !IsEngineFrame(f.Type));
+                if (first != null)
+                {
+                    pf.PatcherFrame = first.Type;
+                    pf.PatcherMod = first.Type.Split('.')[0];
+                }
+            }
+        }
+
+        var patching = patchFailures
+            .Select(pf =>
+            {
+                var peers = new List<(string Mod, string PackageId, List<string> Kinds, int Patches)>();
+                if (byTarget.TryGetValue(pf.Target, out var modsHere))
+                {
+                    foreach (var kv in modsHere)
+                    {
+                        if (string.Equals(kv.Key, pf.PatcherId, StringComparison.OrdinalIgnoreCase)) continue;
+                        var nm = string.IsNullOrWhiteSpace(kv.Value.Mod.Name) ? kv.Value.Mod.Folder : kv.Value.Mod.Name;
+                        peers.Add((nm, kv.Key, kv.Value.Kinds.OrderBy(k => k, StringComparer.Ordinal).ToList(), kv.Value.Patches));
+                    }
+                }
+                peers = peers.OrderByDescending(p => p.Patches).Take(4).ToList();
+                var conflict = pf.Kinds.Contains("transpiler") && peers.Any(p => p.Kinds.Contains("transpiler"));
+                return new
+                {
+                    line = pf.Line,
+                    target = pf.Target,
+                    signature = pf.Signature,
+                    kinds = pf.Kinds,
+                    patcher = pf.PatcherMod,
+                    patcherId = pf.PatcherId,
+                    patcherFrame = pf.PatcherFrame,
+                    errorType = pf.ErrorType,
+                    error = pf.Error,
+                    alsoPatchedBy = peers.Select(p => new { mod = p.Mod, packageId = p.PackageId, kinds = p.Kinds, patches = p.Patches }).ToList(),
+                    transpilerConflict = conflict
+                };
+            })
+            .OrderBy(x => x.line)
+            .Take(Math.Clamp(top, 1, 50))
+            .ToList();
+
         // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来
         var topErrors = sigs
             .GroupBy(s => s.Head, StringComparer.Ordinal)
@@ -578,8 +636,27 @@ internal static class DiagnoseTools
         var next = new List<string>();
         var topPatcher = attribution.FirstOrDefault(a => a.asPatch > 0);
         var topStacker = attribution.OrderByDescending(a => a.asStack).FirstOrDefault(a => a.asStack > 0);
-        if (sigs.Count == 0)
+        var patchVerdict = "";
+        if (patching.Count > 0)
+        {
+            var p = patching[0];
+            var rivalTrans = string.Join("、", p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler")).Select(x => x.mod));
+            patchVerdict = $"补丁安装阶段就失败：{p.patcher} 在给 {p.target} 装 {string.Join("/", p.kinds)} 时报 {p.errorType}"
+                + (p.transpilerConflict ? $"，同一处 {rivalTrans} 也在补 transpiler" : "");
+        }
+
+        if (sigs.Count == 0 && patching.Count == 0)
             next.Add("这份日志里没有报错：要么一切正常，要么读错了文件（用 list_logs 确认哪份是最新的）。");
+        else if (patching.Count > 0)
+        {
+            var p = patching[0];
+            next.Add($"这不是运行时抛出来的错，而是补丁装进去的时候方法体就不合法：日志写着 {p.patcher} 在给 {p.target} 装 {string.Join("/", p.kinds)}，装的过程中就 {p.errorType}" + (p.error.Length > 0 ? $"（{p.error}）" : "") + "。");
+            if (p.transpilerConflict)
+                next.Add($"同一处 {string.Join("、", p.alsoPatchedBy.Where(x => x.kinds.Contains("transpiler")).Select(x => x.mod))} 也在改 transpiler。两个 transpiler 都假设「我拿到的是原版 IL」，谁后装谁就把对方塞进去的指令喂错类型。先停一个跑一次确认是这一对；两边都要留，只能改其中一个的匹配条件，加个 Prepare 或收紧它认的指令。");
+            else
+                next.Add($"补丁表里没有别人补 {p.target}（或者补它的人这次没启用），先怀疑它自己的 transpiler 没跟上 1.7：看它有没有新版本，没有就停掉它跑一次，确认这条报错消失。");
+            next.Add("注意这类报错的后果是「该方法从此不可调用」——不是警告，是每次走到那段逻辑都会再抛一次。");
+        }
         else if (annotated.Count > 0)
         {
             var a0 = annotated[0];
@@ -618,13 +695,16 @@ internal static class DiagnoseTools
             errors = sigs.Count,
             frames = totalFrames,
             framesPatched = matchedFrames,
+            patching,
             suspects = suspectDtos,
             mods = modRollup,
             annotated,
             attribution,
             topErrors,
             pairs,
-            verdict = sigs.Count == 0
+            verdict = patching.Count > 0
+                ? patchVerdict
+                : sigs.Count == 0
                 ? "日志里没有报错"
                 : annotated.Count > 0
                     ? $"日志栈里直接标了补丁：{string.Join("、", annotated.Take(3).Select(a => a.mod))}；最常见的是 {annotated[0].mod} 在 {annotated[0].targets[0].target} 上的 {string.Join("/", annotated[0].kinds)}"
@@ -637,7 +717,7 @@ internal static class DiagnoseTools
                             : $"{suspectDtos.Count} 个方法既出现在报错栈里、又被多个模组补过；最可能是 {suspectDtos[0].target} 这一处",
             next,
             elapsedMs = sw.ElapsedMilliseconds,
-            note = $"读的是 {Path.GetFileName(logPath)}，解析了 {sigs.Count} 条报错、{totalFrames} 个非引擎栈帧，其中 {matchedFrames} 个能在补丁表里找到；{attrMods.Count} 个模组在日志里被直接标注，{annotated.Count} 个模组的补丁在栈里被点名。可信度：annotated（栈里明写）> attribution（RimArcho 的 roles）> suspects（按补丁重叠反推）。"
+            note = $"读的是 {Path.GetFileName(logPath)}，解析了 {sigs.Count} 条报错、{totalFrames} 个非引擎栈帧，其中 {matchedFrames} 个能在补丁表里找到；{patchFailures.Count} 条是补丁安装阶段就失败，{attrMods.Count} 个模组在日志里被直接标注，{annotated.Count} 个模组的补丁在栈里被点名。可信度：patching（装补丁时就炸，日志直说谁在装）> annotated（栈里明写）> attribution（RimArcho 的 roles）> suspects（按补丁重叠反推）。"
         });
     }
 
@@ -780,6 +860,26 @@ internal static class DiagnoseTools
         public List<(string Kind, string Mod, string Target, string Patch)> Annotated = new();   // 栈里带的 Harmony 标注：- POSTFIX 模组: 目标 <- 补丁方法
     }
 
+    /// <summary>
+    /// 「装补丁的时候就失败」这件事，日志自己写得比运行时报错清楚得多：
+    /// Error during patching R.Type :: Sig with: pre | post: X | trans: Y
+    /// 后面紧跟的栈里还坐着「是谁在装」（例如 AlienRace.AlienHarmony.Patch）。
+    /// </summary>
+    private sealed class PatchFailure
+    {
+        public int Line;
+        public string Type = "";
+        public string Signature = "";
+        public string Target = "";          // Type.Method，和 HarmonyMap 的 target 同一个口径
+        public List<string> Kinds = new();
+        public string ErrorType = "";       // InvalidProgramException / TypeLoadException ...
+        public string Error = "";           // 异常原文（截断）
+        public List<Frame> Frames = new();
+        public string PatcherFrame = "";    // 栈里第一个能对上已装模组 DLL 的帧
+        public string PatcherMod = "";
+        public string PatcherId = "";
+    }
+
     private static (string Kind, string Mod, string Target, string Patch)? ParseHarmonyAnnotation(string line)
     {
         // "- POSTFIX RunAndGun: Verse.AI.JobDriver.SetupToils <- Void RunAndGun.Harmony.JobDriver_SetupToils:Postfix(...)"
@@ -809,6 +909,12 @@ internal static class DiagnoseTools
         type.StartsWith("Verse.Log", StringComparison.Ordinal)
         || type == "Verse.AI.JobUtility"
         || type.StartsWith("HarmonyLib.", StringComparison.Ordinal)
+        || type.StartsWith("HarmonyMod.", StringComparison.Ordinal)     // Harmony 3 的 RuntimeIL 层
+        || type.StartsWith("MonoMod.", StringComparison.Ordinal)
+        || type.StartsWith("WaylithClr.", StringComparison.Ordinal)     // 1.7 的 CLR 运行时（MethodBodyUpdater 等）
+        || type.StartsWith("Waylith.", StringComparison.Ordinal)
+        || type.StartsWith("RimWorldWaylith.", StringComparison.Ordinal)
+        || type.StartsWith("ICSharpCode.", StringComparison.Ordinal)
         || type.StartsWith("UnityEngine.", StringComparison.Ordinal)
         || type.StartsWith("UnityEditor.", StringComparison.Ordinal)
         || type.StartsWith("System.", StringComparison.Ordinal)
@@ -859,6 +965,111 @@ internal static class DiagnoseTools
             }
         }
         return sigs;
+    }
+
+    /// <summary>
+    /// 专门捞「补丁安装阶段就失败」：这类报错不是运行到一半炸的 NRE，而是方法体在装补丁时就被写坏，
+    /// 后续每次调用都会抛 InvalidProgramException，而且栈里全是 Harmony / CLR 基础设施，按普通报错排序会被淹没。
+    /// </summary>
+    private static List<PatchFailure> ParsePatchFailures(List<string> lines)
+    {
+        var list = new List<PatchFailure>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var t = StripLogPrefix(lines[i]);
+            var m = System.Text.RegularExpressions.Regex.Match(t,
+                @"^Error (?:during|while) patching\s+(?<type>[^:]+?)\s*::\s*(?<sig>.+?)\s+with:\s*(?<kinds>.*)$");
+            if (!m.Success) continue;
+
+            var sig = m.Groups["sig"].Value.Trim();
+            var pf = new PatchFailure
+            {
+                Line = i + 1,
+                Type = m.Groups["type"].Value.Trim(),
+                Signature = sig,
+                Kinds = ParsePatchKinds(m.Groups["kinds"].Value)
+            };
+
+            // 签名形如 "Single SecondaryLovinChanceFactor(Verse.Pawn)"，取方法名对上 HarmonyMap 的 target
+            var name = sig;
+            var paren = name.IndexOf('(');
+            if (paren > 0) name = name.Substring(0, paren);
+            var space = name.LastIndexOf(' ');
+            if (space >= 0) name = name.Substring(space + 1);
+            pf.Target = pf.Type + "." + name.Trim();
+
+            // 紧跟的几行是异常本体 + 栈
+            for (var j = i + 1; j < lines.Count && j < i + 80; j++)
+            {
+                var lt = lines[j].Trim();
+                if (lt.Length == 0) continue;
+                if (System.Text.RegularExpressions.Regex.IsMatch(lt, @"^\d{4}-\d{2}-\d{2}[ T]")) break;   // 下一条日志，收工
+                if (lt.StartsWith("at ", StringComparison.Ordinal))
+                {
+                    var f = ParseFrame(lt);
+                    if (f != null && pf.Frames.Count < 30) pf.Frames.Add(f);
+                    continue;
+                }
+                if (pf.ErrorType.Length == 0 && lt.Contains("Exception", StringComparison.Ordinal))
+                {
+                    var colon = lt.IndexOf(':');
+                    var et = colon > 0 ? lt.Substring(0, colon).Trim() : lt.Trim();
+                    var dot = et.LastIndexOf('.');
+                    if (dot > 0) et = et.Substring(dot + 1);
+                    pf.ErrorType = et;
+                    pf.Error = Brief((colon > 0 ? lt.Substring(colon + 1) : lt).Trim(), 140);
+                }
+            }
+            list.Add(pf);
+        }
+        return list;
+    }
+
+    private static List<string> ParsePatchKinds(string s)
+    {
+        var kinds = new List<string>();
+        foreach (var part in s.Split('|'))
+        {
+            var p = part.Trim();
+            if (p.Length == 0) continue;
+            var colon = p.IndexOf(':');
+            // Harmony 的写法是「pre 空着 | post: 方法签名」：只有标签、没有值的，代表这条补丁没挂，别算进去
+            if (colon <= 0 || p.Substring(colon + 1).Trim().Length == 0) continue;
+            var head = p.Substring(0, colon).Trim().ToLowerInvariant();
+            var mapped = head switch
+            {
+                "pre" or "prefix" => "prefix",
+                "post" or "postfix" => "postfix",
+                "trans" or "transpiler" => "transpiler",
+                "final" or "finalizer" => "finalizer",
+                "ilmanip" or "ilmanipulator" => "ilmanipulator",
+                _ => head
+            };
+            if (mapped.Length > 0 && !kinds.Contains(mapped)) kinds.Add(mapped);
+        }
+        return kinds;
+    }
+
+    /// <summary>
+    /// 从栈帧的类型名反查是哪个模组：类型所在命名空间的根，通常就是那个模组的程序集名（AlienRace.AlienHarmony → AlienRace.dll）。
+    /// 对不上就返回 false，交给调用方决定要不要退回「第一个非引擎帧」。
+    /// </summary>
+    private static bool TryResolveTypeOwner(string frameType, List<(string Dll, ModMeta Mod)> dlls, out ModMeta? mod, out string name)
+    {
+        mod = null;
+        name = "";
+        if (frameType.Length == 0) return false;
+        var dot = frameType.IndexOf('.');
+        var root = dot > 0 ? frameType.Substring(0, dot) : frameType;
+        foreach (var d in dlls)
+        {
+            var asm = Path.GetFileNameWithoutExtension(d.Dll);
+            if (!asm.Equals(root, StringComparison.OrdinalIgnoreCase) && !asm.Equals(frameType, StringComparison.OrdinalIgnoreCase)) continue;
+            mod = d.Mod;
+            name = string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name;
+            return true;
+        }
+        return false;
     }
 
     private static Sig? TryParseJsonLine(string line)
@@ -920,21 +1131,41 @@ internal static class DiagnoseTools
     {
         if (t.Length == 0) return false;
         if (t.StartsWith("at ", StringComparison.Ordinal)) return false;
-        if (t.Contains("Exception", StringComparison.Ordinal) && t.Contains(':')) return true;
-        return t.StartsWith("Error in ", StringComparison.Ordinal)
-            || t.StartsWith("[ERROR]", StringComparison.OrdinalIgnoreCase)
-            || t.StartsWith("Error: ", StringComparison.OrdinalIgnoreCase);
+        // 带时间戳/级别/[Tag] 前缀的先剥掉再认：Unity 的 Player.log 每行都带，不剥就永远认不出来
+        var s = StripLogPrefix(t);
+        if (s.Length == 0) return false;
+        if (s.Contains("Exception", StringComparison.Ordinal) && s.Contains(':')) return true;
+        // Verse 自己的兜底文案没有冒号也没有 Exception 类名，形如「Exception in SetupToils for pawn …」，
+        // 以前是靠时间戳里的冒号误打误撞认出来的，剥掉前缀后就认不出了，这里明写。
+        if (s.StartsWith("Exception in ", StringComparison.Ordinal)
+            || s.StartsWith("Exception while ", StringComparison.Ordinal)
+            || s.StartsWith("Exception ticking ", StringComparison.Ordinal)
+            || s.StartsWith("Exception from ", StringComparison.Ordinal)) return true;
+        // Harmony 装补丁时就失败：这类行不含「Exception」字样，早期版本整条漏掉
+        if (s.StartsWith("Error during patching ", StringComparison.Ordinal)
+            || s.StartsWith("Error while patching ", StringComparison.Ordinal)) return true;
+        return s.StartsWith("Error in ", StringComparison.Ordinal)
+            || s.StartsWith("[ERROR]", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("Error: ", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CleanHead(string t)
+    private static string StripLogPrefix(string t)
     {
         var s = t.Trim();
+        // 绝大多数行是栈帧，压根不带前缀：不吃正则的钱
+        if (s.Length == 0 || (!char.IsAsciiDigit(s[0]) && s[0] != '[')) return s;
         // 时间戳 + 级别 + [Tag]：Unity 的 Player.log 和自建日志都带，去掉才能把同一条报错归到一组
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{4}-\d{2}-\d{2}[ T][\d:.,]+\s+(ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\s*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[[^\]]{1,40}\]\s*", "");
         // RimDoctor / 自建日志的时间与级别前缀
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{1,2}:\d{2}:\d{2}\s+\[[IWED]\]\s+\S*\s*", "");
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[(ERROR|Error|WARN|Warning)\]\s*", "");
+        return s.Trim();
+    }
+
+    private static string CleanHead(string t)
+    {
+        var s = StripLogPrefix(t);
         // 内层异常的箭头：同一条报错的两种写法，归到一组
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^(--->|=>|-- >)\s*", "");
         s = s.Trim();

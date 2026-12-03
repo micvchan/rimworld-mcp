@@ -20,6 +20,23 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — `suspect` reads the patching stage, where a patch breaks before it ever runs
+
+The one failure mode where the log names the culprit outright used to be invisible to `suspect`. A Harmony install that fails prints
+
+```
+Error during patching RimWorld.Pawn_RelationsTracker :: Single SecondaryLovinChanceFactor(Verse.Pawn)
+  with: pre  | post: Void SecondaryLovinChanceFactorPostfix(...) | trans: IEnumerable<CodeInstruction> ...
+```
+
+and the stack under it is nothing but `HarmonyMod` / `HarmonyLib` / CLR frames, so every frame looked like infrastructure. The head also carries no "Exception" anywhere, so the signature parser skipped the line at all.
+
+- **`patching[]`** — one entry per failed install: `target`, `signature`, `kinds` (only the kinds actually attached — Harmony prints a bare `pre` label when there is no prefix), `errorType`, `error`, and `patcher`, resolved from the stack by matching the namespace root of the first frame against an enabled mod's assembly (`AlienRace.AlienHarmony` → `AlienRace.dll` → Humanoid Alien Races). `alsoPatchedBy` lists other enabled mods patching the same target, and `transpilerConflict` is true when one of them transpiles it too.
+- **Verdict and `next` lead with it**: two transpilers on the same instruction each assume they are looking at vanilla IL, so whichever installs second hands the other one's injected call the wrong argument types. The hint says to disable one and re-run rather than bisecting the whole list.
+- **`IsErrorHead` now strips `timestamp + level + [Tag]` before deciding** — it used to test the raw line, which meant `Error during patching …` never matched, while `Exception in SetupToils for pawn …` matched only by accident (its timestamp contained a colon). Both are now recognised on purpose, and `StackTrace`-less Verse fallbacks are matched explicitly.
+
+Measured on the real `Player-prev.log`: the tool now reports that Humanoid Alien Races was installing postfix+transpiler on `RimWorld.Pawn_RelationsTracker.SecondaryLovinChanceFactor` when the JIT rejected the body — the same cast that took a full ILSpy session to assemble by hand. `ArchoMonitor.log` (JSON lines, no install failures) is unchanged.
+
 ### Added — four tools that answer "so what do I do now?"
 
 - **`full_check`** (loadout, 21 tools) — one call runs the four checks a first question actually needs: load order, packageId shadowing, content fingerprint, and the newest save. Returns `level` (`blocking` / `review` / `clean`), one section per check, and an ordered `next` list. On the maintainer's 1.7 install: 813 ms, `blocking`, 2 order errors, 1 warning, 1 waived, 218 shadow groups, no fingerprint ledger, newest save `安哈特.rws` matching at 631 mods. Each section delegates to the same code the individual tools use, so the numbers cannot drift apart.
