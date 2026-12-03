@@ -785,10 +785,27 @@ internal static class DiagnoseTools
             typeFailures.Add(tf);
         }
 
-        // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来
+        // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来。
+        // 分组键不用原文前 160 字：同一条因果链在日志里往往有三四种写法（外层包装 + 两条内层文案），
+        // 按原文分组会把 42 次拆成 14/14/14。改用「异常类型 + 第一个引号里的对象」做根因键，
+        // 具体措辞留在 variants / examples 里，一条都不丢。
         var topErrors = sigs
-            .GroupBy(s => s.Head, StringComparer.Ordinal)
-            .Select(g => new { head = g.Key, count = g.Count(), exception = g.Any(x => x.IsException) })
+            .GroupBy(s => RootKey(s.Head), StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var shapes = g.GroupBy(x => x.Head, StringComparer.Ordinal)
+                    .OrderByDescending(x => x.Count())
+                    .ThenByDescending(x => x.Key.Length)
+                    .ToList();
+                return new
+                {
+                    head = TrimToWord(shapes[0].Key, 160),
+                    count = g.Count(),
+                    exception = g.Any(x => x.IsException),
+                    variants = shapes.Count,
+                    examples = shapes.Skip(1).Take(2).Select(x => Brief(x.Key, 90)).ToList()
+                };
+            })
             .OrderByDescending(x => x.exception)
             .ThenByDescending(x => x.count)
             .Take(Math.Min(5, Math.Max(1, top)))
@@ -1160,6 +1177,58 @@ internal static class DiagnoseTools
         if (target.StartsWith("HarmonyLib.", StringComparison.Ordinal) || target.StartsWith("Verse.Log", StringComparison.Ordinal)) return null;
         return (kind, mod, target, patch);
     }
+    /// <summary>
+    /// topErrors 的分组键：异常类型 + 日志里第一个引号里的对象名。
+    /// 目的是把「同一条因果链的几种写法」并成一条，又不把不同对象的同类错糊在一起
+    /// （SpacerSpacer 的 42 条并成一条，CombatExtended.ToolCE 的 35 条仍是另一条）。
+    /// </summary>
+    private static string RootKey(string head)
+    {
+        var type = "";
+        var typeAt = -1;
+        var bare = "";
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                     head, @"\b[A-Za-z_][\w`]*(?:\.[A-Za-z_][\w`]*)*Exception\b"))
+        {
+            if (bare.Length == 0) bare = m.Value;
+            if (m.Value.IndexOf('.') > 0) { type = m.Value; typeAt = m.Index; break; }
+        }
+        if (type.Length == 0) { type = bare; if (bare.Length > 0) typeAt = head.IndexOf(bare, StringComparison.Ordinal); }
+
+        // 取「第一个像类型/Def 名的引号内容」：优先带点的（CombatExtended.LoadoutPropertiesExtension），
+        // 没有就用第一个够长的（SpacerSpacer）。长文本里引号不止一个，固定取第一个会随截断位置漂移。
+        var subject = "";
+        var firstLong = "";
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(head, "'([^']{6,})'|\"([^\"]{6,})\""))
+        {
+            var v = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
+            if (firstLong.Length == 0) firstLong = v;
+            if (v.IndexOf('.') > 0 && v.IndexOf(' ') < 0 && v.Length <= 80) { subject = v; break; }
+        }
+        if (subject.Length == 0) subject = firstLong;
+        if (subject.Length > 60) subject = subject[..60];
+
+        // 有具体对象（引用了一段有长度的名字）就按对象归：同一条因果链的几种写法会并到一起，
+        // 不同对象仍是不同条目。没有对象时按「异常类型 + 前缀上下文」归，避免把不同模组的 NRE 糊成一坨。
+        if (type.Length == 0)
+            return TrimToWord(System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(head, "'[^']*'|\"[^\"]*\"", "…"), @"\d+", "#"), 160);
+        if (subject.Length >= 6) return type + "|s:" + subject;
+        var prefix = typeAt > 0 ? head[..typeAt] : "";
+        prefix = System.Text.RegularExpressions.Regex.Replace(prefix, @"\d+", "#").Trim();
+        if (prefix.Length > 80) prefix = prefix[..80];
+        return type + "|p:" + prefix;
+    }
+
+    /// <summary>按词边界截断，别在半截单词上切（以前会切出 "Verse.Int" 这种）。</summary>
+    private static string TrimToWord(string s, int max)
+    {
+        if (s.Length <= max) return s;
+        var cut = s.LastIndexOf(' ', Math.Min(max, s.Length) - 1);
+        if (cut < max / 2) cut = max;
+        return s[..cut].TrimEnd() + "…";
+    }
+
     private static string Brief(string s, int max = 70) =>
         s.Length <= max ? s : s.Substring(0, max).TrimEnd() + "…";
     private static bool IsEngineFrame(string type) =>
@@ -1427,7 +1496,9 @@ internal static class DiagnoseTools
         // 内层异常的箭头：同一条报错的两种写法，归到一组
         s = System.Text.RegularExpressions.Regex.Replace(s, @"^(--->|=>|-- >)\s*", "");
         s = s.Trim();
-        return s.Length <= 160 ? s : s.Substring(0, 160);
+        // 这里只做「别太长」的兜底，真正展示时的截断交给 TrimToWord：先截到 160 再按词边界切，
+        // 只会切在已经断掉的半截单词上（"Verse.Int" 那种）。
+        return s.Length <= 400 ? s : s[..400];
     }
 
     private static Frame? ParseFrame(string t)

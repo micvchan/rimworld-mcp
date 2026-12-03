@@ -20,6 +20,17 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — `topErrors` counted one failure three times, and cut its words in half
+
+RimWorld reports a single def-load failure as a chain: an outer `Exception loading def from file (unknown): …` followed by two inner messages. Grouping by the first 160 characters of each message therefore showed the same 42 occurrences as three rows of 14 — and the 160-character cut landed mid-word, so rows ended in things like `Verse.Int`.
+
+- The grouping key is now **exception type + subject** instead of the raw text prefix. The subject is the first quoted token that looks like a type or def name (a dotted one preferred over a plain one), so all three `SpacerSpacer` phrasings collapse into one entry with `count: 42`, while `CombatExtended.ToolCE` and `CombatExtended.LoadoutPropertiesExtension` stay separate because their subjects differ.
+- With no subject, the key falls back to exception type plus **the text before the type**, so unrelated null-reference errors from different mods are not flattened together: the 1.6 log still reports its 6,382 NREs as one row keyed to the bare NRE, exactly as before.
+- Each entry carries `variants` (how many distinct phrasings merged) and up to two `examples`, so merging never hides what was actually written.
+- Display truncation now happens at a word boundary with an ellipsis, and the parser keeps 400 characters instead of 160 so there is room to cut on a space.
+
+Measured on `Player.log.try10` (257 errors): three TechLevel rows of 14 become one row of 42, `IndustrialIndustrial` likewise 39, and the two CombatExtended type failures remain distinct. `suspect` still runs in ~2.7 s on that log.
+
 ### Added — `suspect` names the mod behind "could not load type" and "its static constructor threw"
 
 Neither failure ever shows up on a patch stack: the stack is engine frames plus the mod's own initializer, so everything the tool knew how to do — "who patches this method" — had nothing to bite on. The log line itself, though, names the type and often the assembly, and that is enough.
