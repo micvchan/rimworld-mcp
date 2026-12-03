@@ -22,6 +22,16 @@
 
 ## [Unreleased]
 
+### 修复 — `suspect` 的 `top` 被夹在 5 条，多出来的根因根本看不见
+
+`topErrors` 原来写死 `Take(Math.Min(5, top))`，传 `top=20` 也只出 5 行；`typeFailures` 另有自己的 `Take(6)`。改之前那份 257 条报错的日志实际归成 41 组，但无论怎么传参只能看到 5 组——中间那些「只有 2 条的静态构造失败」和 `TypeLoadException` 永远露不出来。
+
+- `topErrors` 与 `typeFailures` 都按 `top` 出，`Math.Clamp(top, 1, 50)`；默认仍是 10。
+- 新增 `errorGroups` 与 `typeFailureGroups`（真正的组数），被截断时在 `next` 末尾直接写「共 N 组，只列了前 M 组，要看全调大 top」——不再让「列了 5 条」冒充「只有 5 条」。
+- `top` 参数说明改成它同时管候选目标、报错分组与类型加载失败三处。
+
+`Player.log.try10` 实测：`top=3` 出 3 组、`top=5` 出 5 组、`top=20` 出 20 组（`errorGroups` 恒为 41，`typeFailureGroups` 恒为 11），耗时 2.58–2.68 秒，与改动前持平；1.6 那份 6388 条报错的日志仍是 6 组、6382 条 NRE 单独一条。
+
 ### 修复 — `topErrors` 把一次故障数成三遍，还把词切成两半
 
 RimWorld 报一次 Def 加载失败会打一串：外层 `Exception loading def from file (unknown): …` 加两条内层消息。按「消息前 160 字」分组，于是同一起 42 次被拆成 14/14/14 三行；而那 160 字的硬切还常切在半截单词上，行尾出现 `Verse.Int` 这种东西。

@@ -313,7 +313,7 @@ internal static class DiagnoseTools
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("日志绝对路径；不传则按 <root>/<ver>-SaveData/Player.log → RimDoctor 日志 → ArchoMonitor → LocalLow 的 Player.log 依次取最新")] string? path = null,
         [Description("最多读多少行，默认 200000")] int maxLines = 200000,
-        [Description("最多列多少个候选目标，默认 10")] int top = 10,
+        [Description("最多列多少个候选目标、多少组报错（topErrors）、多少组类型加载失败（typeFailures），默认 10，上限 50；被截断时会在 next 里写明总数")] int top = 10,
         [Description("至少几个模组补同一处才算候选，默认 2")] int minMods = 2,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
@@ -808,8 +808,12 @@ internal static class DiagnoseTools
             })
             .OrderByDescending(x => x.exception)
             .ThenByDescending(x => x.count)
-            .Take(Math.Min(5, Math.Max(1, top)))
             .ToList();
+
+        // 展示条数只由 top 决定：以前这里硬夹 5 条，传 top=20 也只出 5 行。
+        // 真正有多少组仍然报出来（errorGroups），免得「看到 5 条就以为只有 5 组」。
+        var errorGroups = topErrors.Count;
+        var shownErrors = topErrors.Take(Math.Clamp(top, 1, 50)).ToList();
 
         var next = new List<string>();
         var topPatcher = attribution.FirstOrDefault(a => a.asPatch > 0);
@@ -867,8 +871,8 @@ internal static class DiagnoseTools
                 next.Add($"栈里最常出现的是 {topStacker.mod}（{topStacker.asStack} 条），它是「被补的对象」还是「路过」还需要用 patch_overlap 看一眼。");
         }
         else if (suspectDtos.Count == 0)
-            next.Add(topErrors.Count > 0
-                ? $"报错栈里没有落在「被两个以上模组补过」的方法上，那几条报错说的是：{string.Join("；", topErrors.Take(2).Select(h => $"{Brief(h.head)}（{h.count} 条）"))}——更像单个模组的自身 bug 或缺 Def/贴图，按这两句里的类型名和程序集名直接找模组，或用 log_summary / check_assets。"
+            next.Add(errorGroups > 0
+                ? $"报错栈里没有落在「被两个以上模组补过」的方法上，那几条报错说的是：{string.Join("；", shownErrors.Take(2).Select(h => $"{Brief(h.head)}（{h.count} 条）"))}——更像单个模组的自身 bug 或缺 Def/贴图，按这两句里的类型名和程序集名直接找模组，或用 log_summary / check_assets。"
                 : "报错栈里没有落在「被两个以上模组补过」的方法上：更可能是单个模组的自身 bug、缺 Def 或贴图，改用 log_summary 看归因、check_assets 查缺图。");
         else
         {
@@ -880,6 +884,12 @@ internal static class DiagnoseTools
 
         var typeHints = TypeFailureHints(typeFailures);
         if (patching.Count == 0 && typeHints.Count > 0) next.InsertRange(0, typeHints);
+
+        // 被 top 截断时说清楚「还有多少没列出来」，否则很容易把「列了 10 组」当成「只有 10 组」。
+        if (errorGroups > shownErrors.Count)
+            next.Add($"这份日志的报错共归成 {errorGroups} 组，上面只列了前 {shownErrors.Count} 组；要看全就调大 top（上限 50）。");
+        if (typeFailures.Count > Math.Clamp(top, 1, 50))
+            next.Add($"类型加载失败共 {typeFailures.Count} 组，同样只列了前 {Math.Clamp(top, 1, 50)} 组。");
 
         return Json(new
         {
@@ -896,7 +906,8 @@ internal static class DiagnoseTools
             frames = totalFrames,
             framesPatched = matchedFrames,
             patching,
-            typeFailures = typeFailures.Take(6).Select(t => new
+            typeFailureGroups = typeFailures.Count,
+            typeFailures = typeFailures.Take(Math.Clamp(top, 1, 50)).Select(t => new
             {
                 kind = t.Kind,
                 type = t.Type,
@@ -912,7 +923,8 @@ internal static class DiagnoseTools
             mods = modRollup,
             annotated,
             attribution,
-            topErrors,
+            errorGroups,
+            topErrors = shownErrors,
             pairs,
             verdict = patching.Count > 0
                 ? patchVerdict

@@ -20,6 +20,16 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — `suspect` clamped `top` at five rows, hiding most of the root causes
+
+`topErrors` hard-coded `Take(Math.Min(5, top))`, so `top=20` still printed five rows, and `typeFailures` had its own `Take(6)`. A 257-error log that actually reduces to 41 groups showed five of them no matter what — the mid-list entries (static-constructor failures with two occurrences each, the `TypeLoadException`) never surfaced.
+
+- `topErrors` and `typeFailures` now both follow `top` via `Math.Clamp(top, 1, 50)`; the default stays 10.
+- New `errorGroups` and `typeFailureGroups` carry the real group counts, and when the list is truncated `next` ends with "N groups in total, showing the first M — raise top to see them all", so "five rows shown" can no longer pass for "five groups exist".
+- The `top` description now states that it governs candidate targets, error groups and type-failure groups alike.
+
+Measured on `Player.log.try10`: `top=3` yields 3 rows, `top=5` yields 5, `top=20` yields 20, with `errorGroups` fixed at 41 and `typeFailureGroups` at 11, in 2.58–2.68 s — unchanged from before. The 1.6 log (6,388 errors) still reports 6 groups with its 6,382 NREs as a single row.
+
 ### Fixed — `topErrors` counted one failure three times, and cut its words in half
 
 RimWorld reports a single def-load failure as a chain: an outer `Exception loading def from file (unknown): …` followed by two inner messages. Grouping by the first 160 characters of each message therefore showed the same 42 occurrences as three rows of 14 — and the 160-character cut landed mid-word, so rows ended in things like `Verse.Int`.
