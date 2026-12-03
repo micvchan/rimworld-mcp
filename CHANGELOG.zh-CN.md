@@ -27,7 +27,7 @@
 以前只认 `Error during patching X :: Sig with: …` 这一种安装失败。Harmony 自己抛的 `HarmonyException: Patching exception in method …` 完全看不见——栈里全是 `0Harmony` 与 CLR 基础设施，按「谁在补这个方法」推不出人，可日志那一行其实已经点名了补丁类和目标方法。
 
 - **`harmonyFailures[]`** — 四种句式各归一档：`il-invalid`（`InvalidProgramException: … stack underflow`，方法体写坏）、`binding`（`Unrelated classes cannot describe the same non-null object`，`__instance` 声明错类型）、`target-undefined`（`Undefined target method` / `TargetMethod()` 返回 null）、`patching`（其余）。每条带 `target`、`patch`（补丁类.方法）、`owner`、`reason`、`mod`、`enabled`。
-- **归属靠日志点名的那个全名**：补丁类优先，其次外层抛错的类（静态构造 / mod 类），再退到模组自己打的 `[标签]`。程序集名跟命名空间对不上时，用补丁类短名在 DLL 里找一次，但**必须那个 DLL 真的定义了该类型**（`HasType`）才算数——只「提到过这个名字」的模组记进 `mentionedBy`，不背锅。
+- **归属靠日志点名的那个全名**：补丁类优先，其次外层抛错的类（静态构造 / mod 类），再退到模组自己打的 `[标签]`。程序集名跟命名空间对不上时，用补丁类短名在 DLL 里找一次，但**必须那个 DLL 真的定义了该类型**（`HasType`）才算数——只「提到过这个名字」的模组记进 `mentionedBy`，不背锅。一行上叠着好几层标签时（`[Verse] [TeamBuilders] …`）取最里面那个；连标签都没有，就用栈顶那帧的命名空间（`at TeamBuild.Mod_TeamBuild..ctor`）顶上。
 - **`ArchoMonitor.log` 这种 JSON-lines 会先摊平**：整条异常链塞在 `message` 里用 `\r\n` 转义，不摊平只能看到第一行，既拿不到 `--->` 原因也拿不到补丁类。摊平只对 JSON 行生效，文本日志走原路径。
 - **兼容修復类模组抄进日志的「已跳过旧补丁类」单独标 `skipped`**，不进提示、不抬判定。
 - **`full_check` 新增 `log` 节**（参数 `includeLog`，默认 true，约 0.6 秒）：报错总数、类型加载失败组数、装补丁就失败组数，加最多 `top` 条明细；日志超过两天没更新就只标 `info`（`stale`），说的是上次启动而不是现在这批模组。
