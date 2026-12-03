@@ -20,6 +20,18 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — `suspect` names the mod behind "could not load type" and "its static constructor threw"
+
+Neither failure ever shows up on a patch stack: the stack is engine frames plus the mod's own initializer, so everything the tool knew how to do — "who patches this method" — had nothing to bite on. The log line itself, though, names the type and often the assembly, and that is enough.
+
+- **`typeFailures[]`** — one entry per distinct failure of three shapes: `Could not load type 'X' from assembly 'Y'`, `Error in static constructor of X: …`, and `Error in <mod>, assembly name: A, method: T:M, exception: …`. Each carries the resolved `mod` / `packageId` / `dll`, an `enabled` flag, and `typePresent` where it can be decided.
+- **Resolution goes three deep**: enabled DLLs first (exact assembly-file-name match), then disabled local mods, then the workshop index — the last two filtered by a normalized package-id/folder match (`AlentuonsInterfaceDock` ↔ `Alentuon.InterfaceDock` differ by one plural, which is why plain substring matching missed it).
+- **`enabled: false` is a real answer, not a failure to resolve.** Both 1.7 examples in the current log are leftovers from sessions where the mod was still on; saying so is more useful than saying "unrecognised".
+- **`typePresent` separates two very different bugs**: the type really is absent from that build (compiled against another game version, or a dependency it needs is gone) versus the type is there and something it references failed. It is only computed for fully-qualified names — the `method:` field often carries a bare class name, and comparing that against a full name would manufacture a false "not in this DLL".
+- Hints for these land **above** the patch-overlap guesses when there is no install failure, because a named type beats an inferred one.
+
+Measured on this machine: the 1.7 log yields *Alentuon's Interface Dock* (`Alentuon.InterfaceDock.IDockPanel`, not enabled, type present) and *Spotted (Continued)* (`Spotted.Harmony.Patcher`, enabled, type present); the 1.6 log yields four `Error in <mod>…` entries plus Targeting Modes' static constructor. `suspect` runs 3.3–3.7 s on a 12k-line log, about the same as before this change.
+
 ### Fixed — mods that only ship an older version folder were invisible, and the second transpiler stayed unnamed
 
 Two bugs sat behind the same symptom: `suspect` said `transpilerConflict: false` about a conflict that was really there.

@@ -681,6 +681,110 @@ internal static class DiagnoseTools
             .Take(Math.Clamp(top, 1, 50))
             .ToList();
 
+        // 报错原文直接点名类型/程序集的，单独拎出来并落到模组上。
+        // 「Could not load type 'X' from assembly 'Y'」可以直接拿 Y 去对已启用 DLL 的文件名；
+        // 只有类型名（static constructor of X）时借这条报错自己的栈帧反查，比全盘扫元数据便宜得多。
+        // 启用列表里找不到时再去全部模组（含停用）里找一遍——日志里这类错很常见是「它启用时留下的」。
+        static string Norm(string s)
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (var c in s) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+            return sb.ToString();
+        }
+        (string Name, string Id, string Dll, bool Active) FindByAssembly(string asm, bool activeOnly = false)
+        {
+            foreach (var d in dlls)
+            {
+                if (!Path.GetFileNameWithoutExtension(d.Dll).Equals(asm, StringComparison.OrdinalIgnoreCase)) continue;
+                return (string.IsNullOrWhiteSpace(d.Mod.Name) ? d.Mod.Folder : d.Mod.Name,
+                        string.IsNullOrWhiteSpace(d.Mod.PackageId) ? d.Mod.Folder : d.Mod.PackageId, d.Dll, true);
+            }
+            if (activeOnly) return ("", "", "", false);
+
+            // 只翻「包名或目录名跟这个程序集名对得上」的模组，否则每次都要把整盘 DLL 读一遍。
+            // 例：程序集 AlentuonsInterfaceDock ↔ 包名 Alentuon.InterfaceDock（去掉点和大小写后能对上）。
+            var na = Norm(asm);
+            var probe = na.Length >= 8 ? na.Substring(0, 8) : na;
+            bool Maybe(string pkg, string folder)
+            {
+                var np = Norm(pkg);
+                if (np.Length > 0 && (np.Contains(na) || na.Contains(np))) return true;
+                // 程序集名和包名经常只差一个复数/后缀：AlentuonsInterfaceDock ↔ Alentuon.InterfaceDock
+                if (np.Length >= probe.Length && np.StartsWith(probe, StringComparison.Ordinal)) return true;
+                var probeP = np.Length >= 8 ? np.Substring(0, 8) : np;
+                if (probeP.Length >= 6 && na.StartsWith(probeP, StringComparison.Ordinal)) return true;
+                return Norm(folder).Contains(na);
+            }
+            (string, string, string, bool) Scan(string name, string pkg, string dir, bool active)
+            {
+                try
+                {
+                    foreach (var f in ModDlls(dir))
+                        if (Path.GetFileNameWithoutExtension(f).Equals(asm, StringComparison.OrdinalIgnoreCase))
+                            return (string.IsNullOrWhiteSpace(name) ? Path.GetFileName(dir) : name,
+                                    string.IsNullOrWhiteSpace(pkg) ? Path.GetFileName(dir) : pkg, f, active);
+                }
+                catch { }
+                return ("", "", "", false);
+            }
+
+            foreach (var m in cat.Mods)
+            {
+                if (m.Active || string.IsNullOrWhiteSpace(m.Dir) || !Directory.Exists(m.Dir)) continue;
+                if (!Maybe(m.PackageId, m.Folder)) continue;
+                var hit = Scan(m.Name, m.PackageId, m.Dir, false);
+                if (hit.Item3.Length > 0) return hit;
+            }
+
+            // 工坊的模组不在 cat.Mods 里，得单独查索引
+            try
+            {
+                foreach (var w in WorkshopIndex.Get(cat.Root).Mods)
+                {
+                    if (string.IsNullOrWhiteSpace(w.Dir) || !Directory.Exists(w.Dir)) continue;
+                    if (!Maybe(w.PackageId, w.Folder)) continue;
+                    var hit = Scan(w.Name, w.PackageId, w.Dir, cat.ActiveIds.Contains(w.PackageId, StringComparer.OrdinalIgnoreCase));
+                    if (hit.Item3.Length > 0) return hit;
+                }
+            }
+            catch { }
+            return ("", "", "", false);
+        }
+
+        var typeFailures = new List<TypeFailure>();
+        foreach (var s in sigs)
+        {
+            var tf = TypeFailure.Parse(s.Head);
+            if (tf == null) continue;
+            var (mod, id, dll, active) = ("", "", "", false);
+            if (tf.Assembly.Length > 0) (mod, id, dll, active) = FindByAssembly(tf.Assembly);
+            // 没有程序集名（static constructor of X）时，拿类型名的第一段当程序集名猜一次
+            if (dll.Length == 0 && tf.Type.Length > 0)
+                (mod, id, dll, active) = FindByAssembly(tf.Type.Split('.')[0]);
+            if (dll.Length == 0)
+            {
+                foreach (var fr in s.Frames)
+                {
+                    if (IsEngineFrame(fr.Type)) continue;
+                    if (!TryResolveTypeOwner(fr.Type, dlls, out var owner, out _) || owner == null) continue;
+                    (mod, id, dll, active) = FindByAssembly(fr.Type.Split('.')[0]);
+                    if (dll.Length == 0) { mod = string.IsNullOrWhiteSpace(owner.Name) ? owner.Folder : owner.Name; active = true; }
+                    break;
+                }
+            }
+            tf.Mod = mod;
+            tf.PackageId = id;
+            tf.Dll = dll;
+            tf.Enabled = active;
+            // 只有全名（带命名空间）才去查 DLL 里有没有这个类型：日志里 method 字段常只写类名，
+            // 拿类名去比全名会得出「DLL 里没有」这种假阴性。
+            if (dll.Length > 0 && tf.Type.IndexOf('.') > 0) tf.TypePresent = HarmonyMap.HasType(dll, tf.Type);
+            var same = typeFailures.FirstOrDefault(x => x.Kind == tf.Kind && x.Type == tf.Type && x.Assembly == tf.Assembly);
+            if (same != null) { same.Count++; continue; }
+            tf.Count = 1;
+            typeFailures.Add(tf);
+        }
+
         // 报错原文本身经常已经点名了模组/类型（TypeLoadException 会带程序集名），先摆出来
         var topErrors = sigs
             .GroupBy(s => s.Head, StringComparer.Ordinal)
@@ -757,6 +861,9 @@ internal static class DiagnoseTools
             next.Add("候选只是「栈落在了被多人补过的方法上」，不等于补丁写错；确认是哪个之后再去看那个模组有没有更新或已知兼容问题。");
         }
 
+        var typeHints = TypeFailureHints(typeFailures);
+        if (patching.Count == 0 && typeHints.Count > 0) next.InsertRange(0, typeHints);
+
         return Json(new
         {
             log = new
@@ -772,6 +879,18 @@ internal static class DiagnoseTools
             frames = totalFrames,
             framesPatched = matchedFrames,
             patching,
+            typeFailures = typeFailures.Take(6).Select(t => new
+            {
+                kind = t.Kind,
+                type = t.Type,
+                assembly = t.Assembly,
+                count = t.Count,
+                mod = t.Mod,
+                packageId = t.PackageId,
+                dll = t.Dll,
+                enabled = t.Enabled,
+                typePresent = t.TypePresent
+            }).ToList(),
             suspects = suspectDtos,
             mods = modRollup,
             annotated,
@@ -925,6 +1044,69 @@ internal static class DiagnoseTools
     {
         public string Type = "";
         public string Method = "";
+    }
+
+    /// <summary>
+    /// 报错原文直接点名「某个类型/某个程序集加载不了」的那几条。它不经过补丁栈，
+    /// 按「栈里谁在补」的口径永远看不见，但经常就是游戏起不来的直接原因。
+    /// </summary>
+    private sealed class TypeFailure
+    {
+        public string Kind = "";        // type-load / static-ctor / mod-error
+        public string Type = "";
+        public string Assembly = "";
+        public int Count;
+        public string Mod = "";
+        public string PackageId = "";
+        public string Dll = "";
+        public bool? TypePresent;       // DLL 里到底有没有这个类型；null 表示没查到 DLL
+        public bool Enabled;            // 这个模组当前在启用列表里吗（false 往往说明这条报错是它停用前留下的）
+
+        public static TypeFailure? Parse(string head)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(head,
+                @"Could not load type '([^']+)' from assembly '([^,']+)");
+            if (m.Success) return new TypeFailure { Kind = "type-load", Type = m.Groups[1].Value, Assembly = m.Groups[2].Value };
+
+            m = System.Text.RegularExpressions.Regex.Match(head, @"^Error in static constructor of ([^:]+):");
+            if (m.Success) return new TypeFailure { Kind = "static-ctor", Type = m.Groups[1].Value.Trim() };
+
+            m = System.Text.RegularExpressions.Regex.Match(head, @"^Error in ([^,]+), assembly name: ([^,]+), method: ([^:]+):");
+            if (m.Success) return new TypeFailure { Kind = "mod-error", Type = m.Groups[3].Value.Trim(), Assembly = m.Groups[2].Value.Trim() };
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 把「类型/程序集加载不了」翻译成能动手的一句话。只在没有补丁安装失败时调用——
+    /// 那条更硬，先说话。
+    /// </summary>
+    private static List<string> TypeFailureHints(List<TypeFailure> failures)
+    {
+        var hints = new List<string>();
+        foreach (var t in failures.Where(x => x.Kind == "type-load").Take(2))
+        {
+            if (t.Mod.Length > 0 && !t.Enabled)
+                hints.Add($"日志说加载不到类型 {t.Type}（程序集 {t.Assembly}，{t.Count} 条），对应的是 {t.Mod}（{Path.GetFileName(t.Dll)}），但它现在不在启用列表里——这条很可能是它停用前留下的，先确认它是不是已经不在这次的模组清单里了。");
+            else if (t.TypePresent == false && t.Mod.Length > 0)
+                hints.Add($"「加载不到类型」这条是硬的：{t.Mod} 的 DLL 里根本没有 {t.Type}（日志点名程序集 {t.Assembly}，本机对应 {Path.GetFileName(t.Dll)}，{t.Count} 条）。要么它编的是别的游戏版本，要么它依赖的类型在 1.7 里没了——先看它有没有 1.7 版本，没有就停用它跑一次。");
+            else if (t.TypePresent == true && t.Mod.Length > 0)
+                hints.Add($"{t.Type} 在 {t.Mod} 的 DLL 里其实存在（{t.Count} 条报错都指向它），说明挂掉的是它依赖的别的东西：TypeLoadException 只点名链条上的第一个，按程序集 {t.Assembly} 和它依赖的模组一起看。");
+            else
+                hints.Add($"日志说加载不到类型 {t.Type}（程序集 {t.Assembly}，{t.Count} 条），本机所有模组里都没找到这个 DLL——要么这个模组已经被删了，要么存档里还引用着它。");
+        }
+        foreach (var t in failures.Where(x => x.Kind != "type-load").Take(1))
+        {
+            var who = t.Mod.Length > 0 ? t.Mod : (t.Assembly.Length > 0 ? $"程序集 {t.Assembly}" : "（未认出归属）");
+            if (t.Mod.Length > 0 && !t.Enabled)
+                hints.Add($"「{t.Type}」在 {t.Mod} 里，但这个模组现在不在启用列表里——这条报错是它停用前留下的，别拿它当当前的故障。");
+            else
+                hints.Add(t.Kind == "static-ctor"
+                    ? $"「静态构造就炸」：{who} 的 {t.Type} 在类型初始化阶段抛异常（{t.Count} 条）。这种错几乎总是它依赖的 Def/程序集先出了问题，真正的原因常在它前面几条日志里。"
+                    : $"{who} 报错说 {t.Type} 这个方法找不到（{t.Count} 条）：通常是它针对旧版本 API 编译，1.7 里那个签名变了。");
+        }
+        return hints;
     }
 
     private sealed class Sig

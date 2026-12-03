@@ -197,6 +197,44 @@ public static class HarmonyMap
             || FindBytes(bytes, Encoding.UTF8.GetBytes(name), 1);
     }
 
+    /// <summary>
+    /// 这个 DLL 里到底有没有这个类型。日志说 "Could not load type 'X' from assembly 'Y'" 时，
+    /// 用它区分「Y 里本来就没这个类型（编的是别的版本 / 依赖没了）」和「类型在、但它引用的东西加载不了」。
+    /// </summary>
+    public static bool HasType(string dll, string fullName)
+    {
+        if (string.IsNullOrWhiteSpace(fullName)) return false;
+        var want = fullName.Replace('/', '.').Replace('+', '.');
+        try
+        {
+            using var fs = File.OpenRead(dll);
+            using var pe = new PEReader(fs);
+            if (!pe.HasMetadata) return false;
+            var mr = pe.GetMetadataReader();
+            foreach (var handle in mr.TypeDefinitions)
+            {
+                var td = mr.GetTypeDefinition(handle);
+                var name = mr.GetString(td.Name);
+                var ns = mr.GetString(td.Namespace);
+                var full = ns.Length == 0 ? name : ns + "." + name;
+                // 嵌套类型：TypeDefinition 只给名字，往上拼声明类型
+                var outer = td.GetDeclaringType();
+                var guard = 0;
+                while (!outer.IsNil && guard++ < 8)
+                {
+                    var od = mr.GetTypeDefinition(outer);
+                    var oname = mr.GetString(od.Name);
+                    var ons = mr.GetString(od.Namespace);
+                    full = (ons.Length == 0 ? oname : ons + "." + oname) + "." + name;
+                    outer = od.GetDeclaringType();
+                }
+                if (string.Equals(full, want, StringComparison.Ordinal)) return true;
+            }
+        }
+        catch { /* 读不了当作不知道，调用方用 null 表示 */ }
+        return false;
+    }
+
     /// <summary>字节级子串查找，命中后看前后是不是标识符字符，免得 BB_Bunk 命中 BB_BunkBedTripleGuest2。</summary>
     private static bool FindBytes(byte[] hay, byte[] needle, int stride)
     {

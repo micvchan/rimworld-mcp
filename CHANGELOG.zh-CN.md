@@ -22,6 +22,18 @@
 
 ## [Unreleased]
 
+### 新增 — `suspect` 能说出「哪个模组的类型加载不了 / 静态构造炸了」
+
+这两类错从来不落在补丁栈上：栈里只有引擎帧和模组自己的初始化代码，于是「谁在补这个方法」这套推断完全没有落点。但日志那一行本身就点了类型名，往往还带程序集名，这够用了。
+
+- **`typeFailures[]`** —— 按三种句式各收一条：`Could not load type 'X' from assembly 'Y'`、`Error in static constructor of X: …`、`Error in <模组>, assembly name: A, method: T:M, exception: …`。每条带解析出的 `mod`、`packageId`、`dll`、`enabled`，能查的还带 `typePresent`。
+- **解析分三层**：先查启用中的 DLL（程序集文件名精确匹配），再查本地停用的模组，最后查工坊索引；后两层用「去掉点与大小写后比对包名/目录名」的模糊匹配——`AlentuonsInterfaceDock` 对 `Alentuon.InterfaceDock` 只差一个复数，纯子串匹配正好漏掉。
+- **`enabled: false` 是答案，不是解析失败。** 当前 1.7 日志里这两条都是「模组启用时留下的旧账」，明说比含糊说「没认出归属」有用。
+- **`typePresent` 把两种完全不同的 bug 分开**：那个 DLL 里真的没有这个类型（编的是别的游戏版本，或它依赖的东西没了），还是类型在、挂掉的是它引用的别的东西。只在类型名带命名空间时才查——日志 `method:` 字段经常只写类名，拿类名比全名会造出「DLL 里没有」这种假阴性。
+- 这几条提示排在「按补丁重叠反推」**前面**（前提是没有补丁安装失败），点名的比推断的可信。
+
+本机实测：1.7 日志给出 *Alentuon's Interface Dock*（`Alentuon.InterfaceDock.IDockPanel`，未启用，类型在）和 *Spotted (Continued)*（`Spotted.Harmony.Patcher`，启用中，类型在）；1.6 日志给出四条 `Error in <模组>…` 加 Targeting Modes 的静态构造。12k 行日志跑 3.3–3.7 秒，和改之前基本一致。
+
 ### 修复 — 只发旧版本目录的模组整个看不见，抢同一处的另一方也叫不出名字
 
 同一个现象背后是两个 bug：明明存在的冲突，`suspect` 报 `transpilerConflict: false`。
