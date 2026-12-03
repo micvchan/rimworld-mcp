@@ -587,6 +587,123 @@ internal static class DiagnoseTools
         });
     }
 
+    // ────────────────────────────── 自检 ──────────────────────────────
+
+    [McpServerTool(Name = "doctor", ReadOnly = true, Idempotent = true),
+     Description("自检：第一次用时最容易踩的几件事一次查完——RIMWORLD_ROOT 最后解析到哪、版本目录与 Data 在不在、Mods 与工坊各认到多少个模组、存档目录与最新存档、日志找不找得到（哪一份会被 suspect 读）、_State 缓存能不能写、手上这个 exe 是自包含单文件还是需要装 .NET。返回 ok / warn / fail 和下一步。只读，不写任何游戏文件。")]
+    public static string Doctor(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var checks = new List<object>();
+        var next = new List<string>();
+        var fails = 0;
+        var warns = 0;
+
+        void Add(string name, string level, string detail, string? hint = null)
+        {
+            checks.Add(new { name, level, ok = level == "ok", detail });
+            if (level == "fail") fails++;
+            else if (level == "warn") warns++;
+            if (!string.IsNullOrWhiteSpace(hint)) next.Add(hint!);
+        }
+
+        string r;
+        try { r = Root(root); }
+        catch (Exception ex)
+        {
+            return Json(new
+            {
+                level = "fail",
+                checks = new[] { new { name = "root", level = "fail", ok = false, detail = ex.Message } },
+                next = new[] { "先告诉服务游戏装在哪：把环境变量 RIMWORLD_ROOT 指向游戏根目录（含 1.7/ 与 RimWorldWin64.exe 的那一层），重启客户端后再调 doctor。" },
+                elapsedMs = sw.ElapsedMilliseconds
+            });
+        }
+
+        Add("root", Directory.Exists(r) ? "ok" : "fail", r,
+            Directory.Exists(r) ? null : "RIMWORLD_ROOT 指向的不是目录。改成游戏根目录（例如 E:\\RimWorld）；客户端里改完要重启，服务启动时才读这个变量。");
+
+        var verDir = Path.Combine(r, version);
+        var dataDir = Path.Combine(verDir, "Data");
+        var verOk = Directory.Exists(verDir);
+        Add("version", verOk ? "ok" : (Directory.Exists(r) ? "fail" : "warn"),
+            verOk ? $"{verDir}（Data {(Directory.Exists(dataDir) ? "在" : "缺")}）" : $"没有 {verDir}",
+            verOk ? null : "版本目录不存在：换成实际存在的目录名（1.7 / 1.6）再调；list_mods 能看出认到的是哪一套。");
+
+        var modsDir = Path.Combine(verDir, "Mods");
+        var modsDirOk = Directory.Exists(modsDir);
+        Add("mods_dir", modsDirOk ? "ok" : "warn",
+            modsDirOk ? $"{modsDir}，{Directory.EnumerateDirectories(modsDir).Count()} 个子目录" : $"没有 {modsDir}",
+            modsDirOk ? null : "版本 Mods 目录不存在：模组可能全在工坊目录，或者这套安装把 Mods 放在别处。");
+
+        try
+        {
+            var cat = LoadoutCatalog.Build(r, version);
+            var active = cat.Mods.Count(m => m.Active);
+            var bySource = cat.Mods.GroupBy(m => m.Source ?? "mods_dir")
+                                   .Select(g => $"{g.Key}={g.Count()}");
+            Add("catalog", cat.Mods.Count > 0 ? "ok" : "fail",
+                $"认出 {cat.Mods.Count} 个模组（启用 {active} 个），来源 {string.Join("、", bySource)}",
+                cat.Mods.Count > 0 ? null : "一个模组都没认到：确认 root / version 指对了，并且每个模组目录里有 About/About.xml。");
+
+            var saves = Path.Combine(r, version + "-SaveData", "Saves");
+            var saveFiles = Directory.Exists(saves)
+                ? Directory.EnumerateFiles(saves, "*.rws").Select(p => new FileInfo(p)).OrderByDescending(f => f.LastWriteTime).ToList()
+                : new List<FileInfo>();
+            Add("saves", saveFiles.Count > 0 ? "ok" : "warn",
+                saveFiles.Count > 0 ? $"{saveFiles.Count} 个 .rws，最新 {saveFiles[0].Name}（{saveFiles[0].LastWriteTime:yyyy-MM-dd HH:mm}）" : $"没有存档：{saves}",
+                saveFiles.Count > 0 ? null : "存档目录是空的：先进游戏存一次；如果明明有存档，说明 root 指错了。");
+
+            var logPath = ResolveSuspectLog(r, version, null);
+            Add("logs", logPath != null ? "ok" : "warn",
+                logPath != null ? $"{logPath}（{new FileInfo(logPath).LastWriteTime:yyyy-MM-dd HH:mm}）" : "没找到 Player.log / ArchoMonitor.log / RimDoctor 日志",
+                logPath != null ? null : "还没有日志可读：先让游戏跑到出问题，suspect 才有东西可查。");
+        }
+        catch (Exception ex)
+        {
+            Add("catalog", "fail", $"{ex.GetType().Name}: {ex.Message}",
+                "读模组清单时抛了异常：这是工具本身的问题，把这段原文连同 root 路径贴进 issue。");
+        }
+
+        var stateDir = LoadoutCatalog.StateDir(r);
+        try
+        {
+            Directory.CreateDirectory(stateDir);
+            var probe = Path.Combine(stateDir, ".doctor-probe");
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            Add("cache", "ok", stateDir);
+        }
+        catch (Exception ex)
+        {
+            Add("cache", "warn", $"{stateDir}：{ex.GetType().Name}",
+                "缓存目录写不进去：patch_overlap / suspect 每次都重扫，会慢但没有功能损失；顺手修一下目录权限更好。");
+        }
+
+        var exe = Environment.ProcessPath ?? "";
+        // 单文件发布时同目录没有同名 .dll；用文件存在性判断，别碰 Assembly.Location（单文件下恒为空，IL3000）
+        var singleFile = !File.Exists(Path.Combine(AppContext.BaseDirectory, "RimworldLoadoutServer.dll"));
+        Add("runtime", "ok",
+            $".NET {Environment.Version}，{(singleFile ? "自包含单文件（目标机不需要装 .NET）" : "框架依赖（目标机要先装 .NET 10）")}",
+            singleFile ? null : "这份是框架依赖版：别人拿到要先装 .NET 10。免安装就用 dist/ 里的自包含单文件包。");
+
+        var level = fails > 0 ? "fail" : warns > 0 ? "warn" : "ok";
+        if (level == "ok")
+            next.Insert(0, "环境没问题：接着跑 full_check(version) 看这台机器有没有事，再用 emit_client_config 把三个服务接进客户端。");
+
+        return Json(new
+        {
+            level,
+            root = r,
+            version,
+            exe,
+            checks,
+            next,
+            elapsedMs = sw.ElapsedMilliseconds
+        });
+    }
     private sealed class Frame
     {
         public string Type = "";

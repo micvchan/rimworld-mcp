@@ -114,6 +114,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `save_defs` | 存档 Def 对账：`.rws` 里每一处 `<def>` 对 Core / DLC / 启用模组的 Defs 与 Patches 里的 defName。缺的那些先回头指到「已安装但没启用」的模组，再去启用模组 DLL 的字节里找这个名字（UTF-16 字面量 / UTF-8 常量都查），模组在代码里 new 出来的 def 能说出是哪个模组；蓝图/框架、尸体/肉、资质、图纸、成瘾这类游戏自己生成的 def 单独标出来，不算问题 |
 | `patch_overlap` | Harmony 重叠：`[HarmonyPatch]` 特性精确读；代码里手写 `harmony.Patch(...)` 的，从方法体里的 `ldtoken` 反推目标并标成 `manual`（字节级扫描，不是完整 IL 解码）。按方法聚合，列出被 2 个以上模组同时补的方法与补丁类型（prefix / postfix / transpiler / manual）。当前配置实际加载 469 个 DLL、3 秒左右，之后走缓存 |
 | `suspect` | 把最新日志的报错栈和补丁表对起来：按修改时间找日志（`Player.log`、RimArcho 的 `ArchoMonitor.log`、`RimDoctor/Logs/*.log`），Unity 明文栈与 JSON-lines 都读，只保留落在「被别的模组补过的方法」上的栈帧。目标精确相同给满权重，只撞到同类型的别的方法降权并标 `match: sameType`。日志是 RimArcho 格式时，把它自带的 `relatedModIds` / `roles` 作为 `attribution` 输出（谁被标成补丁方、谁只在栈里），外加 patch→stack 配对 `pairs`——这个归因比任何反推都准，工具里也写明了两者冲突时听日志的。只给候选，并写清下一步。530 行日志、524 条报错、413 个帧、约 3 秒 |
+| `doctor` | 第一次用先跑它：`RIMWORLD_ROOT` 解析到哪、`<版本>\Data` 与 `Mods` 在不在、认出多少个模组（来自哪个源）、存档和 `suspect` 会读的日志、`_State` 能不能写、当前 exe 是自包含单文件还是框架依赖版。源码版 84 ms，单文件版冷启动 1.06 秒 |
 
 ### rimworld-build
 

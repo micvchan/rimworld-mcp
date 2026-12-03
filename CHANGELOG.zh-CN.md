@@ -29,6 +29,15 @@
 - **`emit_client_config`**（loadout）——生成三个服务的 `mcpServers` 片段，`RIMWORLD_ROOT` 填好，按运行中的服务逐级往上找 exe（源码检出时三个 `bin/Release` 都能找到），并说明各客户端该贴到哪。只出文本，不写任何客户端配置。
 - **`report_bundle`**（log，6 个工具）——把一次分析合成可直接粘贴的 Markdown：整体统计、高频签名（带指向模组与置信度）、可疑模组表、排好序的下一步。就是为「把日志贴出去求人看」这个场景做的。只读。
 
+### 新增 — `doctor`，以及一个能直接发给「没装 .NET 的人」的包
+
+- **`doctor`**（loadout，25 个工具）——第一次用先跑的自检。报告：`RIMWORLD_ROOT` 解析到哪、`<根>\<版本>\Data` 与 `Mods` 在不在、认出多少个模组、来自哪个源（`mods_dir` / `workshop`）、有几个 `.rws` 和最新的是哪个、`suspect` 会读哪份日志、最后写入时间、`_State` 能不能写、手上这个 exe 是自包含单文件还是框架依赖版。返回 `ok` / `warn` / `fail` 和排好序的 `next`；除一个写完立刻删掉的探针文件外不写任何东西。本机实测 84 ms，除了一条它本来就该说出来的事实——源码构建仍然需要 .NET 10——全部通过。
+
+  这一条是针对发布帖下那两句评论做的：「先说装 .NET 10，一半人看到这句就关了」，以及「从哪进啊，我下了 1.1.7 没找着按钮」。按钮确实没有，因为这些都是 stdio MCP 服务；诚实的做法是把它写清楚、给一个不需要运行时的包，再给一条命令回答「路径对不对」。
+- **`publish.ps1`**（仓库根）——`dotnet publish` 加 `PublishSingleFile`、`SelfContained`、`IncludeNativeLibrariesForSelfExtract` 和压缩：三个单文件各约 37 MB，附 `SHA256SUMS.txt` 与一个 zip。实测 37.5 / 37.2 / 37.2 MB，每个工程 4–8 秒，zip 共 96.5 MB。单文件版跑 `doctor` 冷启动 1.06 秒（第一次要自解压），并且能正确认出自己是自包含版。
+- **`docs/getting-started-zh.md`**（中英各一份）——新增第 0 节：解压、把 `RIMWORLD_ROOT` 指到**包含** `1.7\` 的那一层、把 exe 接进客户端（或者让 `emit_client_config` 直接打出那段配置）、跑 `doctor`。也明说了没有窗口、没有按钮这件事。
+
+`doctor` 判断单文件的方式是看同目录有没有 `RimworldLoadoutServer.dll`，而不是读 `Assembly.Location`——后者在单文件里恒为空，这个走法先换来一条 IL3000 警告才被换掉。
 ### 新增 — `suspect`：把报错栈放到补丁表旁边
 
 - **`suspect`**（loadout，24 个工具）——「200–400 个模组里到底哪个在搞我」这个问题的入口。按修改时间找日志（`<root>/<版本>-SaveData/Player.log`、RimArcho 的 `ArchoMonitor.log` 与 `-prev`、`RimDoctor/Logs/*.log`、LocalLow 的 `Player.log`），Unity 明文栈和 RimArcho 的 JSON-lines 都读，只保留落在「别人补过的方法」上的栈帧。目标精确相同给满权重；只是撞上同一个**类型**的别的方法的，降权并标 `match: sameType`；warning（不是 `Exception` 开头）的栈只算异常栈的四分之一。每条候选都带原始报错文本，可以拿去反驳，而不是只能信。

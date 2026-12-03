@@ -35,7 +35,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | server | tools | what it is for |
 | --- | --- | --- |
 | `rimworld-log` | 5 | a 100k-line log collapsed into attributable error signatures, each naming the mod behind it |
-| `rimworld-loadout` | 13 | mod list, load-order health, packageId collision and content-change checks, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding |
+| `rimworld-loadout` | 25 | mod list, load-order health, packageId collision and content-change checks, dry-run sorting, save-vs-config matching, porting 1.6 mods to 1.7, save encoding |
 | `rimworld-build` | 16 | building mods, static API verification, batch audit, cross-tool attribution, suspicious-file and script scanning, game launch / smoke test, mod scaffolding |
 
 They are independent. Install only what you need — they share path conventions and the same `_State` cache directory.

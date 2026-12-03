@@ -9,6 +9,20 @@ title: Getting started
 
 > New here, or not a developer? Start with the [Beginner guide](beginner-guide.md): prerequisites, letting the AI set up the servers, and what to run first.
 
+## 0. Fast path: one exe, no .NET install
+
+The servers are plain MCP stdio programs. There is no window, no tray icon and no button — the only way to "open" them is from an MCP client, which is why the first question after unzipping is always *where do I click*.
+
+`publish.ps1` produces a self-contained build: three single files, ~37 MB each, with the runtime baked in. `doctor` then tells you whether the thing you unzipped can see your install.
+
+1. Get the zip — a release asset, or build it yourself: `pwsh -File publish.ps1` (writes `dist/tools-<date>-win-x64/` plus a zip and `SHA256SUMS.txt`). Unzip somewhere short and space-free.
+2. Set `RIMWORLD_ROOT` to the folder that *contains* `1.7\` (not `1.7\` itself).
+3. Point your MCP client at the exe. If you would rather not hand-write that block, the loadout server's `emit_client_config` prints the `mcpServers` JSON with the exe paths already filled in.
+4. Ask the AI to run `doctor`. It reports: where the root resolved to, whether `1.7\Data` and `Mods` exist, how many mods were recognised and from which source, saves and log found (and which log `suspect` will read), whether the cache directory is writable, and whether the exe is the self-contained build or a framework-dependent one.
+
+`doctor` is also the first thing to run when something looks wrong: it answers "is my path right?" in under a second, before any other tool spends ten seconds scanning. Measured on this install: 84 ms from source, 1.06 s cold from the single-file build (self-extraction on first run).
+
+The rest of this page is the from-source path, if you want to build it yourself.
 ## 1. Check the directory layout
 
 The tools assume your install looks like this:

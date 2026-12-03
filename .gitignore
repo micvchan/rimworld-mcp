@@ -24,3 +24,5 @@ config/local.json
 
 # 发布说明由脚本生成
 release-notes.md
+dist/
+artifacts/
