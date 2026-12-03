@@ -30,13 +30,13 @@ internal static class DiagnoseTools
     // ────────────────────────────── 一键体检 ──────────────────────────────
 
     [McpServerTool(Name = "full_check", ReadOnly = true, Idempotent = true),
-     Description("一次跑完只读体检：排序（重复 packageId / 缺依赖 / 版本不符 / 声明冲突）、packageId 顶替、内容指纹变化、最新存档与当前配置的匹配，汇总成一个总判定（clean / review / blocking）和一份按严重程度排序的待修清单。适合「先看看这台机器有没有事」；单项细节仍用 check_load_order / check_shadow / check_fingerprint / check_save。deep=true 时再并上存档 Def 对账（save_defs）和 Harmony 补丁重叠（patch_overlap），多花十几秒，要读存档 XML 和所有启用模组的 DLL。不改任何文件。")]
+     Description("一次跑完只读体检：排序（重复 packageId / 缺依赖 / 版本不符 / 声明冲突）、packageId 顶替、内容指纹变化、最新存档与当前配置的匹配，汇总成一个总判定（clean / review / blocking）和一份按严重程度排序的待修清单。适合「先看看这台机器有没有事」；单项细节仍用 check_load_order / check_shadow / check_fingerprint / check_save。deep 可以按档加：defs 并上存档 Def 对账（save_defs，约 10 秒），patches 并上 Harmony 补丁重叠（patch_overlap，约 3 秒），both 两项都跑（十几秒）；默认 off。加了要读存档 XML 或全部启用模组的 DLL。不改任何文件。")]
     public static string FullCheck(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("每节最多列多少条，默认 10")] int top = 10,
         [Description("是否顺便检查最新存档与当前配置，默认 true")] bool includeSave = true,
         [Description("是否比对内容指纹台账，默认 true（没台账时只提示，不算问题）")] bool includeFingerprint = true,
-        [Description("是否连存档 Def 对账和 Harmony 补丁重叠一起跑，默认 false；开了会多花十几秒（要读 XML 和所有 DLL）")] bool deep = false,
+        [Description("要不要连深层检查一起跑：off（默认）/ defs（存档 Def 对账，约 10 秒）/ patches（补丁重叠，约 3 秒）/ both（两项都跑）。开了要读存档 XML 和所有启用模组的 DLL")] string deep = "off",
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -156,14 +156,25 @@ internal static class DiagnoseTools
             }
         }
 
-        // ⑤ 深度项：存档 Def 对账 + Harmony 补丁重叠（各多花几秒到十几秒，默认不跑）
-        if (deep)
+        // ⑤ 深度项：存档 Def 对账 / Harmony 补丁重叠，按 deep 的档位任选
+        var deepMode = (deep ?? "off").Trim().ToLowerInvariant();
+        if (deepMode is "true" or "on" or "all") deepMode = "both";
+        if (deepMode is not ("off" or "defs" or "patches" or "both"))
+        {
+            next.Add($"deep 只认 off / defs / patches / both，这次收到「{deep}」，按 off 跑了。");
+            deepMode = "off";
+        }
+
+        if (deepMode is "defs" or "both")
         {
             var (defsSection, defsWarning, defsNext) = DeepSaveDefs(r, version, top);
             if (defsSection != null) sections.Add(defsSection);
             if (defsWarning) warnings += 1;
             if (defsNext != null) next.Add(defsNext);
+        }
 
+        if (deepMode is "patches" or "both")
+        {
             var (patchSection, patchNext) = DeepPatchOverlap(r, version, top);
             if (patchSection != null) sections.Add(patchSection);
             if (patchNext != null) next.Add(patchNext);
@@ -232,6 +243,7 @@ internal static class DiagnoseTools
                     ? "存档引用的 Def 全都有定义"
                     : $"{missing} 个 def 没有定义，但都解释得通（代码生成 / 装在没启用的模组里）",
             counts = new { missing, attributedToDisabledMods = attributed, codeGenerated = generated, codeGeneratedInMods = inMods, unexplained },
+            elapsedMs = root.TryGetProperty("elapsedMs", out var e1) ? e1.GetInt64() : 0,
             top = root.GetProperty("top").Clone()
         };
 
@@ -283,6 +295,7 @@ internal static class DiagnoseTools
                 ? "没有两个以上模组补同一个方法"
                 : $"{overlap} 个方法被两个以上模组同时补，{hot} 个有三个以上",
             counts = new { dlls, dllsWithPatches = withPatches, targets, patches, overlapTargets = overlap, hotTargets = hot, manualTargets = manual },
+            elapsedMs = root.TryGetProperty("elapsedMs", out var e2) ? e2.GetInt64() : 0,
             top = root.GetProperty("groups").Clone()
         };
 

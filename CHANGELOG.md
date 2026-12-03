@@ -61,15 +61,17 @@ Nothing is published until there is a build worth someone's download, and the de
 - The loader is now resolved the way the game does it: if the mod has `LoadFolders.xml`, only the folders listed for the current version are read (plus the root); otherwise the root and the current version folder. Version folders are recognised with or without a `v` prefix. Result: 469 loaded DLLs instead of 1,133, of which 244 carry patches (52 %, same ratio as before — the reduction is version copies, not coverage).
 - Corrected 1.7 numbers: **469 DLLs → 244 with patches → 1,946 targets → 2,836 patch entries; 372 methods patched by 2+ mods, 132 by 3+**. Top: `Verse.Pawn.GetGizmos` (13 mods), `Verse.Pawn.Kill` (12), `Verse.Game.FinalizeInit` (10). Cold run 2.7 s, 2.4 s cached.
 
-### Added — `full_check(deep=true)` folds in the two deep checks
+### Added — `full_check(deep=…)` folds in the two deep checks, one at a time
 
-`full_check` now takes `deep`. Off by default, because it is a different order of cost: the four checks read XML metadata and the save header, this pair reads the save's Def references and the IL of every enabled assembly.
+`full_check` now takes `deep`, and it is a dial rather than a switch: `off` (default), `defs`, `patches`, `both`. Off by default, because it is a different order of cost: the four existing checks read XML metadata and the save header, this pair reads the save's Def references and the IL of every enabled assembly. Want the save audit but not a three-second DLL scan, or the reverse — that is what the split is for.
 
 - `defs` section — runs `save_defs` and keeps the headline: how many save-referenced defs have no definition, how many of those are code-generated (vanilla or mod), how many point at an installed-but-disabled mod, and how many nothing explains. Only the last group sets the section to `warning` and adds a `next` line; a missing def that is explained is not an error. Top five orphans are inlined.
 - `patches` section — runs `patch_overlap` and keeps the headline: DLLs scanned, targets, patches, how many methods are patched by 2+ mods, how many by 3+. Always `info` — overlapping patches are a risk signal, not a verdict, and a loadout with 372 overlaps can be perfectly stable. Top five hottest targets are inlined with their mod list.
 - Both sections come from calling the existing tools, not from a copy of their logic, so a `deep` run and a separate `save_defs` call cannot report different numbers.
 
-Measured on the maintainer's 1.7 install (631 mods): `deep=false` 0.5 s, `deep=true` 13.2 s — 10.3 s of that is `save_defs` reading 469 DLLs, 2.6 s is `patch_overlap` off a warm cache. Result: `blocking`, 77 missing defs of which 1 is unexplained, 372 overlap targets of which 132 are 3+.
+Each deep section reports its own `elapsedMs`, so the bill is visible per piece rather than as one number.
+
+Measured on the maintainer's 1.7 install (631 mods): `off` 0.5 s, `defs` 10.9 s, `patches` 2.5 s, `both` 13.2 s — the defs piece is 469 DLLs of byte-level search, the patches piece is a warm cache. Result: `blocking`, 77 missing defs of which 1 is unexplained, 372 overlap targets of which 132 are 3+. An unrecognised value does not fail the call: it runs as `off` and says so in `next`.
 ## [0.6.0] — 2026-12-02
 
 ### Changed — retarget to net10.0, and a download that needs no runtime
