@@ -43,6 +43,21 @@ Measured locally (`ArchoMonitor.log`, 635 errors): three install-time failures �
 - Strong signals land in their own bucket; weak signals only add weight. Harmony, engine and common third-party assemblies are exempted and counted separately.
 - Hits are shape leads, not a verdict: packing/obfuscation hides tokens, and a clean match does not prove a mod is safe. The tool runs offline and uploads nothing; suspect files still go to local AV or manual review.
 
+### Added — runtime script scan, IOC extraction, and a local known-bad ledger
+
+- New `scan_mod_scripts` applies the shared script rule set to every runtime script in a folder (`.ps1`/`.bat`/`.cmd`/`.vbs`/`.js`/`.py`/`.sh`/`.reg`…). Text-only; it never executes a script.
+- New `extract_ioc` pulls URLs, bare IPv4, Telegram links/bot endpoints and Discord/Slack webhooks out of assemblies and scripts by offline regex. Webhook/Telegram/bare-IP shapes surface first; benign hosts are marked and pushed back; no reputation lookup.
+- Local `_State/known-bad.json` ledger (SHA-256 / workshop id / packageId, human-curated) tags matches: `scan_dll_behavior` by file hash, `check_shadow` by packageId and workshop id. It stays on this machine — never committed or uploaded; a missing or unreadable ledger degrades to an empty list and never blocks a scan.
+- All three stay offline and upload nothing; every hit remains a lead, not a verdict.
+
+### Changed — expand offline shape coverage and tighten script/IOC false positives
+
+- `scan_dll_behavior` adds packer/obfuscator markers (UPX / Themida / VMProtect / ASProtect / MPRESS / PECompact / Enigma, Confuser variant, Babel), native process/download/injection APIs (`CreateProcess`, `URLDownloadToFile`, `WinHttpOpen`/`WinHttpConnect`, `CreateRemoteThread`, `WriteProcessMemory`), and a verified second-MZ/PE embedded-image check; extra native memory/socket/crypto APIs (`VirtualAlloc`, `WSAStartup`, `socket`, `connect`, `CryptEncrypt`) are weak signals only.
+- Embedded-image detection re-checks the second `MZ` against a `PE\0\0` signature at its `e_lfanew`, so a stray byte pair in padding or resources no longer reads as an embedded executable.
+- `scan_mod_scripts` adds Python/shell execution and download tokens (`os.system`, `subprocess`, `__import__`, `urllib`, `requests`, a shell piped to `bash`/`sh`/`cmd`/PowerShell), dynamic `eval`/`exec`/`compile`, base64 decode and shell `source`; comment lines (`#`, `//`, `::`, `'`, `REM`) are skipped before matching.
+- `extract_ioc` marks an IP sitting next to version metadata (`AssemblyVersion`/`FileVersion`) as `benign`; version words are matched after stripping UTF-16 null bytes, and loopback/private ranges were already marked benign. Benign host suffixes match on a dot boundary, so a lookalike that appends the benign word to its prefix is not pushed back.
+- All still run offline and upload nothing; every hit remains a lead, not a verdict.
+
 ### Fixed — `suspect` clamped `top` at five rows, hiding most of the root causes
 
 `topErrors` hard-coded `Take(Math.Min(5, top))`, so `top=20` still printed five rows, and `typeFailures` had its own `Take(6)`. A 257-error log that actually reduces to 41 groups showed five of them no matter what — the mid-list entries (static-constructor failures with two occurrences each, the `TypeLoadException`) never surfaced.

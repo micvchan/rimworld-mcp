@@ -38,6 +38,7 @@ public sealed class DllReport
     public long Bytes { get; init; }
     public string Sha256 { get; set; } = "";
     public bool Exempt { get; init; }
+    public string? KnownBadNote { get; set; }
     public List<BehaviorHit> Hits { get; } = new();
     public int StrongCount => Hits.Count(h => h.Strong);
     public int WeakCount => Hits.Count(h => !h.Strong);
@@ -74,6 +75,24 @@ public static class DllBehaviorScan
         new() { Token = "Eazfuscator",                Category = "混淆", Description = "Eazfuscator 痕迹", Strong = true },
         new() { Token = "SmartAssembly",              Category = "混淆", Description = "SmartAssembly 痕迹", Strong = true },
         new() { Token = "Dotfuscator",               Category = "混淆", Description = "Dotfuscator 痕迹", Strong = true },
+        new() { Token = "Confuser.Core",              Category = "混淆", Description = "Confuser 变体痕迹", Strong = true },
+        new() { Token = "BabelObfuscator",            Category = "混淆", Description = "Babel 混淆痕迹", Strong = true },
+        // 打包器/壳：压缩或虚拟化保护，明文字符串会被藏起，值得人工看
+        new() { Token = "UPX!",                       Category = "壳", Description = "UPX 压缩壳痕迹", Strong = true },
+        new() { Token = "Themida",                    Category = "壳", Description = "Themida 商业保护壳", Strong = true },
+        new() { Token = "VMProtect",                  Category = "壳", Description = "VMProtect 虚拟化保护", Strong = true },
+        new() { Token = "ASProtect",                   Category = "壳", Description = "ASProtect 壳痕迹", Strong = true },
+        new() { Token = "MPRESS",                      Category = "壳", Description = "MPRESS 压缩壳痕迹", Strong = true },
+        new() { Token = "PECompact",                  Category = "壳", Description = "PECompact 压缩壳痕迹", Strong = true },
+        new() { Token = "Enigma Protector",            Category = "壳", Description = "Enigma 保护壳痕迹", Strong = true },
+
+        // ---- 强信号：原生 PE 导入表/字符串里的危险 API 名 ----
+        new() { Token = "CreateProcess",              Category = "进程", Description = "原生起进程 API", Strong = true },
+        new() { Token = "URLDownloadToFile",          Category = "网络", Description = "原生下载文件 API", Strong = true },
+        new() { Token = "WinHttpOpen",                Category = "网络", Description = "原生 HTTP 客户端 API", Strong = true },
+        new() { Token = "WinHttpConnect",             Category = "网络", Description = "原生 HTTP 连接 API", Strong = true },
+        new() { Token = "CreateRemoteThread",         Category = "注入", Description = "远程线程（注入常见形状）", Strong = true },
+        new() { Token = "WriteProcessMemory",         Category = "注入", Description = "跨进程写内存（注入常见形状）", Strong = true },
 
         // ---- 弱信号：库/前置/兼容模组也常见，只加权计数，不定罪 ----
         new() { Token = "Directory.Delete",          Category = "文件", Description = "可删除目录", Strong = false },
@@ -87,6 +106,11 @@ public static class DllBehaviorScan
         new() { Token = "advapi32.dll",               Category = "原生", Description = "原生系统 API", Strong = false },
         new() { Token = "kernel32.dll",               Category = "原生", Description = "原生内核 API", Strong = false },
         new() { Token = "shell32.dll",                Category = "原生", Description = "Shell API", Strong = false },
+        new() { Token = "VirtualAlloc",               Category = "原生", Description = "原生内存分配 API", Strong = false },
+        new() { Token = "WSAStartup",                  Category = "原生", Description = "套接字初始化 API", Strong = false },
+        new() { Token = "socket",                      Category = "原生", Description = "套接字 API", Strong = false },
+        new() { Token = "connect",                    Category = "原生", Description = "套接字连接 API", Strong = false },
+        new() { Token = "CryptEncrypt",                Category = "原生", Description = "原生加密 API", Strong = false },
     };
 
     // 打包进 Assemblies 的基础库/引擎依赖：它们出现进程/网络/删除行为是正常的，
@@ -177,6 +201,8 @@ public static class DllBehaviorScan
         try { rep.Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(); }
         catch { /* 哈希失败不阻断规则扫描 */ }
 
+        rep.KnownBadNote = KnownBad.HashNote(rep.Sha256);
+
         var latin1 = Latin1(bytes);
         var utf16 = Utf16Le(bytes);
 
@@ -195,7 +221,44 @@ public static class DllBehaviorScan
             }
         }
 
+        // 内嵌第二个 MZ/PE 镜像：资源或壳段里塞了另一个可执行文件，单列强线索。
+        if (HasEmbeddedPe(bytes))
+        {
+            rep.Hits.Add(new BehaviorHit
+            {
+                Token = "embedded-pe",
+                Category = "内嵌",
+                Description = "文件内出现第二个 MZ/PE 镜像（内嵌载荷或壳残留）",
+                Strong = true
+            });
+        }
+
         return rep;
+    }
+
+    /// <summary>首 MZ 在偏移 0；从 0x200 起找后续 MZ，并二次校验其 e_lfanew 指向 PE\0\0，
+    /// 避免把资源/对齐填充里偶然的 0x4D5A 字节对误判成内嵌镜像。</summary>
+    private static bool HasEmbeddedPe(byte[] bytes)
+    {
+        if (bytes.Length < 0x202) return false;
+        var idx = 0x200;
+        while (idx < bytes.Length - 1)
+        {
+            idx = Array.IndexOf(bytes, (byte)'M', idx);
+            if (idx < 0 || idx + 1 >= bytes.Length) break;
+            if (bytes[idx + 1] != (byte)'Z') { idx++; continue; }
+
+            if (idx + 0x3C + 4 < bytes.Length)
+            {
+                int peOff = BitConverter.ToInt32(bytes, idx + 0x3C);
+                if (peOff > 0 && idx + peOff + 4 < bytes.Length
+                    && bytes[idx + peOff] == (byte)'P' && bytes[idx + peOff + 1] == (byte)'E'
+                    && bytes[idx + peOff + 2] == 0 && bytes[idx + peOff + 3] == 0)
+                    return true;
+            }
+            idx++;
+        }
+        return false;
     }
 
     private static bool IsExempt(string assembly)

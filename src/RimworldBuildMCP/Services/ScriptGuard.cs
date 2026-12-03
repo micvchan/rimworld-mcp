@@ -47,12 +47,20 @@ public static class ScriptGuard
         new("dangerous", "base64-blob",         R(@"('[A-Za-z0-9+/=]{200,}'|""[A-Za-z0-9+/=]{200,}"")")),
         new("dangerous", "process-spawn",       R(@"\b(Start-Process|& *\$|cmd(\.exe)?\s+/c|schtasks|reg\s+add|net\s+user)\b")),
         new("dangerous", "shellcode-ish",       R(@"(VirtualAlloc|CreateThread|Marshal\.Copy|\[Reflection\.Assembly\]::Load|Assembly\]::LoadFrom)")),
+        // 跨语言：Python 起子进程/动态导入、拉下载；shell 管道交给解释器执行
+        new("dangerous", "python-exec",          R(@"\b(os\.system|subprocess\.(Popen|call|run|check_output|check_call)|__import__)\b")),
+        new("dangerous", "python-download",     R(@"\b(urllib\.request|requests\.(get|post|head|put))\b")),
+        new("dangerous", "shell-pipe-exec",     R(@"\|\s*(bash|sh|zsh|cmd|powershell|pwsh)\b")),
 
         // 可疑但常见于正常构建脚本：写注册表、改执行策略、访问用户目录以外的地方
         new("suspicious", "execution-policy",   R(@"Set-ExecutionPolicy")),
         new("suspicious", "writes-outside",     R(@"(C:\\Windows|%APPDATA%|%LOCALAPPDATA%|Startup|Run\\)")),
         new("suspicious", "credential-path",    R(@"(\.ssh\\|\.aws\\|login data|Cookies|wallet|\.env\b)")),
         new("suspicious", "obfuscation",        R(@"(-join\s*\(|\$PSHome|FromBase64String|\[char\]\d+.*\[char\]\d+)")),
+        // 跨语言：动态求值、解码内嵌载荷、source 脚本
+        new("suspicious", "dynamic-eval",       R(@"\b(eval|exec|compile)\s*\(")),
+        new("suspicious", "decode-payload",      R(@"\b(b64decode|base64\s+-d|base64\s+--decode)\b")),
+        new("suspicious", "shell-source",       R(@"^\s*source\s+")),
     };
 
     private static Regex R(string p) =>
@@ -102,9 +110,11 @@ public static class ScriptGuard
         for (var i = 0; i < lines.Length; i++)
         {
             var line = lines[i];
-            // 注释行里出现 curl 不该报警
+            // 注释行里出现 curl 不该报警：覆盖 # // :: ' 与 BAT 的 REM
             var trimmed = line.TrimStart();
-            if (trimmed.StartsWith("#") || trimmed.StartsWith("//")) continue;
+            if (trimmed.StartsWith("#") || trimmed.StartsWith("//") || trimmed.StartsWith("::")
+                || trimmed.StartsWith("'")
+                || Regex.IsMatch(trimmed, @"^rem\b", RegexOptions.IgnoreCase)) continue;
 
             foreach (var rule in Rules)
             {

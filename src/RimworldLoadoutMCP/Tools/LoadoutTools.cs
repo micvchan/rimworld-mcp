@@ -444,6 +444,7 @@ internal static class LoadoutTools
             groups = report.Groups.Take(top).Select(g => new
             {
                 packageId = g.PackageId,
+                packageKnownBad = KnownBad.PackageNote(r, g.PackageId),
                 risk = g.Risk,
                 why = g.Why,
                 copies = g.Copies.Select(c => new
@@ -455,6 +456,7 @@ internal static class LoadoutTools
                     enumerationIndex = c.EnumerationIndex,
                     steam = c.Steam,
                     publishedFileId = c.PublishedFileId,
+                    workshopKnownBad = KnownBad.WorkshopNote(r, c.PublishedFileId),
                     publishedMatchesFolder = c.PublishedMatchesFolder,
                     name = c.Name,
                     source = c.Source

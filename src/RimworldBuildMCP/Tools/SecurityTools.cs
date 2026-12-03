@@ -130,6 +130,7 @@ public static class SecurityTools
                     bytes = r.Bytes,
                     sha256 = r.Sha256,
                     exempt = r.Exempt,
+                    knownBad = r.KnownBadNote,
                     strong = r.StrongCount,
                     weak = r.WeakCount,
                     hits = r.Hits.Select(h => new
@@ -141,6 +142,110 @@ public static class SecurityTools
                     })
                 }),
                 note = "这是形状清单不是判决。强信号（进程/注册表/下载/反射加载/原生网络/混淆器）单列；弱信号只加权不定罪；豁免的框架/前置库命中已剔除出模组结论。字符串匹配对混淆加壳无效，没匹配到不等于干净；可疑文件请交本机 AV 或人工反编译复核。"
+            }, J);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = "scan_failed", message = ex.Message, path }, J);
+        }
+    }
+
+    [McpServerTool, Description("批量体检目录里模组自带的运行时脚本（.ps1/.bat/.cmd/.vbs/.js/.py/.sh/.reg 等），复用同一套脚本规则标出下载并执行、动态执行、编码命令、超长 base64、进程/注册表操作、反射加载、混淆痕迹。只读文本不执行；dangerous 表示这段代码有能力做任何事、需要亲自看，不等于恶意。")]
+    public static string scan_mod_scripts(
+        [Description("要扫的目录绝对路径。单个模组根、版本 Mods 目录或工坊 294100 目录")] string path,
+        [Description("脚本数上限，默认 20000，防止误传磁盘根目录时卡死")] int maxScripts = 20000)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+                return JsonSerializer.Serialize(new { ok = false, error = "not_found", message = "目录不存在", path }, J);
+
+            var report = ScriptBatchScan.Scan(path, Math.Max(1, maxScripts));
+            var ordered = report.Scripts
+                .OrderByDescending(s => s.Risk == "dangerous")
+                .ThenByDescending(s => s.Risk == "suspicious")
+                .ThenBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                root = report.Root,
+                counts = new
+                {
+                    total = report.ScriptCount,
+                    dangerous = report.DangerousCount,
+                    suspicious = report.SuspiciousCount,
+                    clean = report.Scripts.Count - report.DangerousCount - report.SuspiciousCount
+                },
+                scripts = ordered.Select(s => new
+                {
+                    path = s.Path,
+                    bytes = s.Bytes,
+                    lines = s.Lines,
+                    sha256 = s.Sha256,
+                    risk = s.Risk,
+                    findings = s.Findings.Select(f => new
+                    {
+                        level = f.Level,
+                        rule = f.Rule,
+                        line = f.Line,
+                        excerpt = f.Excerpt
+                    })
+                }),
+                note = "脚本规则是形状线索不是判决。dangerous = 有下载执行/动态执行/反射加载等能力，需人工看；框架与内容脚本可能误报。本工具只读文本，不执行任何脚本。"
+            }, J);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = "scan_failed", message = ex.Message, path }, J);
+        }
+    }
+
+    [McpServerTool, Description("离线提取目录里程序集与脚本中写过的外联痕迹：URL、IPv4、Telegram、Discord/Slack webhook。不联网查信誉；良性域名只压噪音、不是安全背书。命中是线索不是判决，可疑地址人工看 + 本机 AV 复核；本工具离线运行，不上传任何文件。")]
+    public static string extract_ioc(
+        [Description("要扫的目录绝对路径。单个模组根、版本 Mods 目录或工坊 294100 目录")] string path,
+        [Description("文件数上限，默认 20000，防止误传磁盘根目录时卡死")] int maxFiles = 20000)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+                return JsonSerializer.Serialize(new { ok = false, error = "not_found", message = "目录不存在", path }, J);
+
+            var report = IocScan.Scan(path, Math.Max(1, maxFiles));
+            var withIoc = report.Files.Where(f => f.Entries.Count > 0).ToList();
+
+            var ordered = withIoc
+                .OrderByDescending(f => f.SuspiciousCount > 0)
+                .ThenByDescending(f => f.SuspiciousCount)
+                .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                root = report.Root,
+                counts = new
+                {
+                    total = report.FileCount,
+                    withIoc = withIoc.Count,
+                    suspiciousFiles = report.SuspiciousFileCount
+                },
+                files = ordered.Select(f => new
+                {
+                    path = f.Path,
+                    name = f.Name,
+                    sha256 = f.Sha256,
+                    suspicious = f.SuspiciousCount,
+                    entries = f.Entries.Select(e => new
+                    {
+                        kind = e.Kind,
+                        value = e.Value,
+                        host = e.Host,
+                        benign = e.Benign
+                    })
+                }),
+                note = "这里只列出写过的外联地址，不代表它真的联网，也不判断域名好坏。telegram / discord-webhook / slack-webhook / 裸 IP 最值得先看；良性文档与商店链接已标 benign 压在后面。可疑地址交人工看或本机 AV 复核。"
             }, J);
         }
         catch (Exception ex)

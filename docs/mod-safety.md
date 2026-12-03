@@ -60,11 +60,36 @@ Naming and text signals are **weak by design**: they add weight but never set a 
 
 `scan_mod` looks at what a file *is* (extension, PE header, link, stray assembly). `scan_dll_behavior` looks at what an assembly *does* in shape, offline: it reads the raw bytes of every DLL/.rimunity under a folder and matches a fixed token table against two encodings (single-byte Latin1, UTF-16LE). It never loads, executes or parses IL.
 
-- **Strong signals** — spawning a process, registry access, downloading a string/file, runtime `Assembly.Load`, native network APIs (`wininet`/`urlmon`), obfuscator markers (ConfuserEx / .NET Reactor / Eazfuscator / SmartAssembly / Dotfuscator). A hit lands in its own bucket but can never set a high verdict on its own.
-- **Weak signals** — deleting files/directories, ordinary `WebClient`/`HttpClient`, base64 decode, GZip/Deflate, native system/Shell APIs. These only add weight; framework and preloader mods show them all the time.
+- **Strong signals** — spawning a process, registry access, downloading a string/file, runtime `Assembly.Load`, native network APIs (`wininet`/`urlmon`), obfuscator/packer markers (ConfuserEx / .NET Reactor / Eazfuscator / SmartAssembly / Dotfuscator / Confuser variant / Babel; UPX / Themida / VMProtect / ASProtect / MPRESS / PECompact / Enigma), native process/download/injection APIs (`CreateProcess`, `URLDownloadToFile`, `WinHttpOpen`/`WinHttpConnect`, `CreateRemoteThread`, `WriteProcessMemory`), and a second verified MZ/PE image embedded in the file. A hit lands in its own bucket but can never set a high verdict on its own.
+- **Weak signals** — deleting files/directories, ordinary `WebClient`/`HttpClient`, base64 decode, GZip/Deflate, native memory/socket/crypto APIs (`VirtualAlloc`, `WSAStartup`, `socket`, `connect`, `CryptEncrypt`), native system/Shell DLLs. These only add weight; framework and preloader mods show them all the time.
+- **Embedded-image check** — a second `MZ` is re-checked against a `PE\0\0` signature at its `e_lfanew`, so a stray `0x4D5A` byte pair in padding or resources does not read as an embedded executable.
 - **Exempted** — Harmony, .NET/Mono/System/Unity engine assemblies and common third-party libraries are stripped out of the mod's conclusion and counted separately, so their ordinary usage does not read as a hit.
 
 This is string matching over raw bytes: a packed or obfuscated assembly can hide every token, and a missing match does not mean the mod is clean. A suspicious file still goes to the local AV or a manual reverse-look. The tool runs offline and uploads nothing.
+
+## Runtime scripts: `scan_mod_scripts`
+
+`inspect_script` reviews one build script before `build_mod` runs it. `scan_mod_scripts` applies the same rule set to every runtime script a mod ships (`.ps1`/`.bat`/`.cmd`/`.vbs`/`.js`/`.py`/`.sh`/`.reg` …), so a dropped-in `.js` or `.py` does not slip past just because it is not the build hook. It reads text only and never executes a script.
+
+- `dangerous` — download-and-execute, dynamic execution, encoded command, oversized base64, process/service/registry action, reflection load; cross-language equivalents such as Python `os.system`/`subprocess`/`__import__`/`urllib`/`requests`, and a shell piped straight into `bash`/`sh`/`cmd`/PowerShell. The script can do anything, read it yourself.
+- `suspicious` — execution-policy change, writes outside the profile, credential paths, obfuscation markers; dynamic `eval`/`exec`/`compile`, base64 decode, and a shell `source`.
+- Comment lines (`#`, `//`, `::`, `'`, `REM`) are skipped before matching. A hit is a shape lead, not a verdict; framework and content scripts can false-positive.
+
+## Outbound indicators: `extract_ioc`
+
+`extract_ioc` pulls outbound indicators out of assemblies and scripts by regex, offline: URLs, bare IPv4 addresses, Telegram links/bot endpoints, Discord/Slack webhooks. It does not go online to check reputation; benign document/store domains are flagged `benign` only to push them down the list, which is not a safety endorsement.
+
+- `telegram`, `discord-webhook`, `slack-webhook`, bare IPv4 are the shapes worth looking at first; ordinary `url` entries and `benign` hosts are noise by default.
+- A four-number dot string inside a DLL may be an assembly version rather than an IP; an IP sitting next to version metadata (`AssemblyVersion`/`FileVersion`) is marked `benign`, and addresses hard-coded in scripts/configs are the ones to check first. Loopback and private ranges are marked `benign`; a short link hides its target offline, so keep it on the review list.
+- Benign suffixes match on a dot boundary (`github.com` or `*.github.com`), so a lookalike that just appends the word, e.g. `evilgithub.com`, is not pushed back as benign.
+- A listed address only means one was written into the file; it does not prove the mod connects to it, and the tool never judges whether a domain is good or bad.
+
+## Local known-bad ledger
+
+A hand-maintained local ledger at `_State/known-bad.json` records file SHA-256, workshop IDs and packageIds that have already been judged bad by a human. Scanners tag a match with the ledger note: `scan_dll_behavior` matches file hashes, `check_shadow` matches packageId and workshop id.
+
+- The ledger lives only on this machine: it is not committed to the repo and never uploaded. It is a human-curated lead, not auto-collected threat intelligence.
+- A match is a marker, not a conviction; still weigh it against behavior shapes and the local AV. A missing or unreadable ledger degrades to an empty list and never blocks a scan.
 
 ## Local antivirus verdict (optional)
 
@@ -91,7 +116,10 @@ The red flags community threads list, mapped to what this toolkit covers today:
 | 7 | Report a popular mod off, then re-upload under the same name | Same as #5: packageId shadowing + name collision | Yes |
 | 8 | Local AV flags a file | `av_check` scans one file; `av_scan_all` batches the same verdict over code/executables across selected mods; calls the locally installed AV CLI (Kaspersky avp.com) read-only; opt-in via `RIMWORLD_AV_CHECK=1`; an engine hit is a lead only | Local, opt-in |
 | 9 | Translation/texture pack acting outside its stated scope | Offline `越界` check: name/packageId versus exercised capabilities; framework/compat mods are exempt; weak weight only | Yes |
-| 10 | Built-in malicious shapes inside a DLL: process spawn, registry, download, reflection load, obfuscation markers | `scan_dll_behavior` offline byte/string token match; strong/weak buckets, framework assemblies exempted; shape lead only, not a verdict | Yes |
+| 10 | Built-in malicious shapes inside a DLL: process spawn, registry, download, reflection load, obfuscation/packer markers, injection APIs, embedded image | `scan_dll_behavior` offline byte/string token match plus a verified second-MZ/PE check; strong/weak buckets, framework assemblies exempted; shape lead only, not a verdict | Yes |
+| 11 | Dropped-in runtime script (`.js`/`.py`/`.vbs`…) carrying download/exec/reflection code | `scan_mod_scripts` reuses the script rule set over all runtime scripts in a folder, incl. Python/shell execution and download tokens; text-only, never executed; lead only | Yes |
+| 12 | Hard-coded URL / IP / webhook / Telegram bot endpoint in a mod | `extract_ioc` offline regex extraction; webhook/Telegram/bare IP surfaced first; version-adjacent numbers and benign hosts marked and pushed back; no reputation lookup | Yes |
+| 13 | Already-judged-bad file hash / workshop id / packageId on disk | Local `_State/known-bad.json` ledger, matched by `scan_dll_behavior` (hash) and `check_shadow` (packageId / workshop id); local-only, human-curated marker | Yes |
 
 For a well-known author whose account was hijacked to upload stolen work: locally we can only see whether the packageId author segment and name line up; **account identity cannot be verified offline** — same online limitation as #2.
 

@@ -60,11 +60,36 @@ RimWorld 加载的不是"你勾上的那个模组"。它读 `ModsConfig.xml`—�
 
 `scan_mod` 看的是文件**是什么**（扩展名、PE 头、链接、杂散程序集）；`scan_dll_behavior` 离线看程序集在**形状上能做什么**：读取目录下每个 DLL/.rimunity 的原始字节，按两种编码（单字节 Latin1、UTF-16LE）对一份固定 token 表做字符串匹配。它不加载、不执行、也不解析 IL。
 
-- **强信号**——起进程、读写注册表、下载字符串/文件、运行时 `Assembly.Load`、原生网络 API（`wininet`/`urlmon`）、混淆器痕迹（ConfuserEx / .NET Reactor / Eazfuscator / SmartAssembly / Dotfuscator）。命中进独立证据桶，但**不能单独定高危**。
-- **弱信号**——删文件/目录、普通 `WebClient`/`HttpClient`、base64 解码、GZip/Deflate、原生系统/Shell API。只加权；框架和前置模组出现这些是常态。
+- **强信号**——起进程、读写注册表、下载字符串/文件、运行时 `Assembly.Load`、原生网络 API（`wininet`/`urlmon`）、混淆器/打包器痕迹（ConfuserEx / .NET Reactor / Eazfuscator / SmartAssembly / Dotfuscator / Confuser 变体 / Babel；UPX / Themida / VMProtect / ASProtect / MPRESS / PECompact / Enigma）、原生进程/下载/注入 API（`CreateProcess`、`URLDownloadToFile`、`WinHttpOpen`/`WinHttpConnect`、`CreateRemoteThread`、`WriteProcessMemory`），以及文件内嵌的第二个经验证 MZ/PE 镜像。命中进独立证据桶，但**不能单独定高危**。
+- **弱信号**——删文件/目录、普通 `WebClient`/`HttpClient`、base64 解码、GZip/Deflate、原生内存/套接字/加密 API（`VirtualAlloc`、`WSAStartup`、`socket`、`connect`、`CryptEncrypt`）、原生系统/Shell DLL。只加权；框架和前置模组出现这些是常态。
+- **内嵌镜像校验**——第二个 `MZ` 会再按其 `e_lfanew` 校验 `PE\0\0` 签名，避免把填充/资源里偶然的 `0x4D5A` 字节对误判成内嵌可执行文件。
 - **豁免**——Harmony、.NET/Mono/System/Unity 引擎程序集和常见第三方库，命中不计到模组结论上，只单独计数，免得它们的普通用法被当成命中。
 
 这是对原始字节做字符串匹配：加壳/混淆过的程序集能把所有 token 藏起来；没匹配到也不等于模组干净。可疑文件仍要交本机 AV 或人工反编译复核。工具离线运行，不上传任何文件。
+
+## 运行时脚本：`scan_mod_scripts`
+
+`inspect_script` 是在 `build_mod` 跑之前单个体检构建脚本；`scan_mod_scripts` 把同一套规则套到模组自带的所有运行时脚本（`.ps1`/`.bat`/`.cmd`/`.vbs`/`.js`/`.py`/`.sh`/`.reg` 等）上，免得夹带的 `.js`、`.py` 因为不是构建钩子就漏过去。只读文本，不执行任何脚本。
+
+- `dangerous`——下载并执行、动态执行、编码命令、超长 base64、进程/服务/注册表操作、反射加载；跨语言等价写法如 Python 的 `os.system`/`subprocess`/`__import__`/`urllib`/`requests`，以及 shell 直接管道给 `bash`/`sh`/`cmd`/PowerShell。这段代码有能力做任何事，需亲自看。
+- `suspicious`——改执行策略、写用户目录以外、碰凭据路径、混淆痕迹；动态 `eval`/`exec`/`compile`、base64 解码、shell `source`。
+- 注释行（`#`、`//`、`::`、`'`、`REM`）先跳过再匹配。命中是形状线索不是判决；框架与内容脚本可能误报。
+
+## 外联痕迹：`extract_ioc`
+
+`extract_ioc` 离线用正则从程序集和脚本里提取外联指标：URL、裸 IPv4、Telegram 链接/机器人端点、Discord/Slack webhook。它不联网查信誉；良性文档/商店域名标 `benign` 只是压到列表后面，不是安全背书。
+
+- `telegram`、`discord-webhook`、`slack-webhook`、裸 IPv4 是最先看的形状；普通 `url` 与 `benign` 主机默认是噪音。
+- DLL 里的四段点分数字可能是程序集版本号而不是 IP；紧邻版本元数据（`AssemblyVersion`/`FileVersion`）的数字标 `benign`，脚本/配置里硬编码的地址才优先看。回环与私网段标 `benign`；短链离线看不到落地目标，留在复核名单里。
+- 良性后缀按点分隔边界匹配（`github.com` 或 `*.github.com`），把良性词拼进前缀的仿冒域名（如 `evilgithub.com`）不会被压到良性后面。
+- 列出某个地址只代表它被写进了文件，不证明模组真的连了它；工具也不判断域名好坏。
+
+## 本地已知坏样本台账
+
+`_State/known-bad.json` 是人工复核后登记的本机台账，记录已判定为坏的文件 SHA-256、工坊 ID、packageId。扫描命中时带上台账备注：`scan_dll_behavior` 按文件哈希比对，`check_shadow` 按 packageId 与工坊 ID 比对。
+
+- 台账只存本机：不入库、不上传。它是人工维护的线索，不是自动采集的威胁情报。
+- 命中只是标记，不是定罪；仍要结合行为形状与本机 AV 判断。台账缺失或读不出来时按空清单降级，不会卡住扫描。
 
 ## 本地杀软判定（可选）
 
@@ -91,7 +116,10 @@ RimWorld 加载的不是"你勾上的那个模组"。它读 `ModsConfig.xml`—�
 | 7 | 举报热门模组致其下架后，取而代之挂同名件 | 同 #5：packageId 顶替 + 名称撞车 | 是 |
 | 8 | 本地杀软报某文件可疑 | `av_check` 扫单个文件；`av_scan_all` 对所选模组的代码/可执行文件批量跑同一判定；调用本机已装杀软 CLI（Kaspersky avp.com）只读扫描；`RIMWORLD_AV_CHECK=1` 才启用；引擎命中只是线索 | 本地、可选 |
 | 9 | 翻译/贴图包做了声明用途之外的事 | 离线「越界」检查：名称/包名 vs 实际具备的能力；框架/兼容模组豁免；弱线索，只加权 | 是 |
-| 10 | DLL 内自带的恶意形状：起进程、注册表、下载、反射加载、混淆痕迹 | `scan_dll_behavior` 离线字节/字符串 token 匹配；强/弱信号分桶，框架程序集豁免；只是形状线索，不是判决 | 是 |
+| 10 | DLL 内自带的恶意形状：起进程、注册表、下载、反射加载、混淆/打包器痕迹、注入 API、内嵌镜像 | `scan_dll_behavior` 离线字节/字符串 token 匹配，外加第二个 MZ/PE 签名校验；强/弱信号分桶，框架程序集豁免；只是形状线索，不是判决 | 是 |
+| 11 | 夹带的运行时脚本（`.js`/`.py`/`.vbs`…）里带下载/执行/反射代码 | `scan_mod_scripts` 对目录内所有运行时脚本套用同一套规则，含 Python/shell 执行与下载 token；只读文本、不执行；只是线索 | 是 |
+| 12 | 模组里硬编码 URL / IP / webhook / Telegram 机器人端点 | `extract_ioc` 离线正则提取；webhook/Telegram/裸 IP 靠前，紧邻版本号的数字与良性域名标记后置；不查信誉 | 是 |
+| 13 | 磁盘上已被判定为坏的文件哈希 / 工坊 ID / packageId | 本机 `_State/known-bad.json` 台账，`scan_dll_behavior` 按哈希、`check_shadow` 按 packageId/工坊 ID 命中；仅本机、人工维护的标记 | 是 |
 
 另外，知名作者账号被盗后被拿来上传盗号工作：本地只能看到 packageId 署名与名称是否对得上，**无法核验账号身份**，这点和 #2 一样要联网。
 

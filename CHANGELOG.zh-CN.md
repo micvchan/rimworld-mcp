@@ -45,6 +45,21 @@
 - 强信号进独立证据桶；弱信号只加权。Harmony、引擎和常见第三方程序集豁免，单独计数。
 - 命中只是形状线索、不是判决：加壳/混淆会藏起 token，匹配干净也不等于模组安全。工具离线运行、不上传；可疑文件仍交本机 AV 或人工复核。
 
+### 新增 — 运行时脚本扫描、外联痕迹提取、本地已知坏样本台账
+
+- 新增 `scan_mod_scripts`：把同一套脚本规则套到目录内所有运行时脚本（`.ps1`/`.bat`/`.cmd`/`.vbs`/`.js`/`.py`/`.sh`/`.reg` 等）。只读文本，不执行任何脚本。
+- 新增 `extract_ioc`：离线正则从程序集和脚本里提取 URL、裸 IPv4、Telegram 链接/机器人端点、Discord/Slack webhook。webhook/Telegram/裸 IP 靠前，良性域名标记后置；不查信誉。
+- 本地 `_State/known-bad.json` 台账（SHA-256 / 工坊 ID / packageId，人工维护）命中标记：`scan_dll_behavior` 按文件哈希、`check_shadow` 按 packageId 与工坊 ID 比对。台账只存本机、不入库不上传；缺失或读坏按空清单降级，不会卡住扫描。
+- 三项均离线运行、不上传；命中仍是线索，不是判决。
+
+### 变更 — 扩充离线形状覆盖，收紧脚本/IOC 误报
+
+- `scan_dll_behavior` 补打包器/混淆器痕迹（UPX / Themida / VMProtect / ASProtect / MPRESS / PECompact / Enigma、Confuser 变体、Babel）、原生进程/下载/注入 API（`CreateProcess`、`URLDownloadToFile`、`WinHttpOpen`/`WinHttpConnect`、`CreateRemoteThread`、`WriteProcessMemory`），以及经验证的第二个 MZ/PE 内嵌镜像校验；其余原生内存/套接字/加密 API（`VirtualAlloc`、`WSAStartup`、`socket`、`connect`、`CryptEncrypt`）只作弱信号。
+- 内嵌镜像检测会按第二个 `MZ` 的 `e_lfanew` 再校验 `PE\0\0` 签名，避免把填充/资源里偶然的字节对误判成内嵌可执行文件。
+- `scan_mod_scripts` 补 Python/shell 执行与下载 token（`os.system`、`subprocess`、`__import__`、`urllib`、`requests`、shell 管道给 `bash`/`sh`/`cmd`/PowerShell）、动态 `eval`/`exec`/`compile`、base64 解码与 shell `source`；注释行（`#`、`//`、`::`、`'`、`REM`）先跳过再匹配。
+- `extract_ioc` 把紧邻版本元数据（`AssemblyVersion`/`FileVersion`）的 IP 标为 `benign`；版本字样先去掉 UTF-16 空字节再匹配，回环与私网段此前已标良性。良性域名后缀按点分隔边界匹配，把良性词拼进前缀的仿冒域名不会被压到良性后面。
+- 各项仍离线运行、不上传；命中仍是线索，不是判决。
+
 ### 修复 — `suspect` 的 `top` 被夹在 5 条，多出来的根因根本看不见
 
 `topErrors` 原来写死 `Take(Math.Min(5, top))`，传 `top=20` 也只出 5 行；`typeFailures` 另有自己的 `Take(6)`。改之前那份 257 条报错的日志实际归成 41 组，但无论怎么传参只能看到 5 组——中间那些「只有 2 条的静态构造失败」和 `TypeLoadException` 永远露不出来。
