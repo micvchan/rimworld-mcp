@@ -373,7 +373,10 @@ internal static class DiagnoseTools
             topItems.Add(new
             {
                 kind = "harmony_" + h.Kind,
-                what = h.PatchType.Length > 0 ? h.PatchType + "." + h.PatchMethod : h.Owner,
+                what = h.PatchType.Length > 0 ? h.PatchType + "." + h.PatchMethod
+                     : h.Owner.Length > 0 ? h.Owner
+                     : "(日志没写补丁类)",
+                owner = h.Owner,
                 target = h.Target,
                 count = h.Count,
                 detail = h.Reason
@@ -1733,11 +1736,32 @@ internal static class DiagnoseTools
                 f.Owner = mo.Groups[1].Value.Trim();
                 break;
             }
-            // JSON 日志里常是「[TeamBuilders] PatchAll warning: …」，模组自己打的标签就是唯一的归属线索
+            // JSON 日志里常是「[TeamBuilders] PatchAll warning: …」，模组自己打的标签就是唯一的归属线索。
+            // 前面可能还叠着 RimArcho / Verse 的标签（「[Verse] [TeamBuilders] …」），取最靠里的那个。
             if (f.Owner.Length == 0)
             {
-                var tag = System.Text.RegularExpressions.Regex.Match(t, @"^\[(?<tag>[^\]]{2,40})\]");
-                if (tag.Success) f.Owner = tag.Groups["tag"].Value.Trim();
+                var prefix = System.Text.RegularExpressions.Regex.Match(t, @"^(?<tags>(?:\[[^\]]{2,40}\]\s*)+)");
+                if (prefix.Success)
+                {
+                    var inner = System.Text.RegularExpressions.Regex.Matches(prefix.Groups["tags"].Value, @"\[(?<tag>[^\]]{2,40})\]");
+                    if (inner.Count > 0) f.Owner = inner[^1].Groups["tag"].Value.Trim();
+                }
+            }
+            // 连标签都没有时，逆着看栈帧：「at TeamBuild.Mod_TeamBuild..ctor」里的命名空间就是模组的程序集名
+            if (f.Owner.Length == 0)
+            {
+                for (var j = i + 1; j < lines.Count && j < i + 12; j++)
+                {
+                    var lt = StripLogPrefix(lines[j]).Trim();
+                    if (lt.Length == 0) continue;
+                    if (System.Text.RegularExpressions.Regex.IsMatch(lt, @"^\d{4}-\d{2}-\d{2}[ T]")) break;
+                    var fm = System.Text.RegularExpressions.Regex.Match(lt, @"\bat (?<ns>[A-Za-z_]\w*)\.[\w`.+<>\[\]]*\.\.(?:c?tor|PatchAll)\b");
+                    if (!fm.Success) continue;
+                    var ns = fm.Groups["ns"].Value;
+                    if (ns is "System" or "HarmonyLib" or "Verse" or "Runtime" or "Mono") continue;
+                    f.Owner = ns;
+                    break;
+                }
             }
 
             // 内层：---> 后面那几行才是原因
