@@ -142,7 +142,7 @@ public static class ModGuard
     }
 
     /// <summary>物理路径键：junction / 软链解析到目标目录，用来判断两条路径是不是同一份副本。</summary>
-    private static string RealKey(string dir)
+    public static string RealKey(string dir)
     {
         var path = dir;
         var link = TryLinkTarget(dir);

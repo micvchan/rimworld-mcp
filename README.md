@@ -111,6 +111,8 @@ Real output from `log_summary` on a 281-line session log: 220 error entries coll
 | `full_check` | one-shot physical: load order + packageId shadowing + fingerprint + latest save in a single call, returning `level` (`blocking` / `review` / `clean`), per-section summaries and an ordered next-step list. Start here before asking four tools separately |
 | `check_assets` | texture reference audit: index vanilla assets (`Assets.zip`, per-DLC included) plus every enabled mod's `Textures`, scan all `texPath` / `texturePath` in Defs, report missing files, case mismatches, zero-byte files and paths supplied by several mods, rolled up per mod. Missing art shows up in game as pink/white squares |
 | `emit_client_config` | emit an `mcpServers` JSON snippet (with `RIMWORLD_ROOT`) for the three servers, locating each exe from the unpack directory, plus where to paste it per client. Text only — never writes a client config |
+| `save_defs` | reconcile a save against the current config: every `<def>` in the `.rws` vs every `defName` in Core / DLC / enabled mods' Defs and Patches. Missing ones are traced back to installed-but-disabled mods; defs the game generates in code (blueprints, frames, corpses, meat, aptitudes, techprints) are labelled instead of counted as problems |
+| `patch_overlap` | Harmony overlap: read every `[HarmonyPatch]` target out of the enabled mods' DLL metadata without loading them, group by patched method, and list the methods claimed by two or more mods, with prefix / postfix / transpiler. ~1.1k DLLs in about 4 s, cached afterwards |
 
 ### rimworld-build
 

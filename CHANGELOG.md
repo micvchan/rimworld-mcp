@@ -40,6 +40,15 @@ Nothing is published until there is a build worth someone's download, and the de
 
 
 
+### Added — two more, for the two questions the first four could not answer
+
+- **`save_defs`** (loadout, 23 tools) — the save against the config: every `<def>` in the `.rws` checked against every `defName` in Core, each DLC, and the enabled mods' Defs *and* Patches, then missing names traced back to installed-but-disabled mods. Defs the game builds in code — `Blueprint_*`, `Frame_*`, `Corpse_*`, `Meat_*`, `Aptitude*`, `Techprint_*`, `ChemicalDependency_*`, `AddictionImmune_*` — are labelled as generated rather than reported as breakage. Real 1.7 save (631 mods): 2,298 distinct refs over 108k occurrences, inventory 54,617 defNames from 29,189 files, 77 missing, 76 of them generated, 1 genuinely orphaned (`BB_BunkBedTripleGuest`). About 9 s, all of it XML.
+- **`patch_overlap`** (loadout) — Harmony overlap by reading `[HarmonyPatch]` out of DLL metadata, without loading or running any assembly: 1,133 DLLs (version-folder filtered, junctions resolved to one physical copy, build output under `Source/` skipped) → 552 DLLs with patches, 2,306 targets, 6,362 patch entries. 493 methods are patched by two or more mods; 205 by three or more. Top of the pile here: `Verse.Pawn.GetGizmos` (16 mods), `Verse.Pawn.Kill` (14), `RimWorld.PlaySettings.DoPlaySettingsGlobalControls` (11). Prefix / postfix / transpiler comes from the attributes *and* from methods named `Prefix` / `Postfix` that `PatchAll` binds implicitly. First run ~3.8 s, ~3.0 s after.
+
+### Changed — one cache index instead of 1,400 files
+
+- The per-DLL cache wrote one small JSON per assembly and then re-opened all of them on every run: 7.6 s of `patch_overlap` was mostly directory walking and file opens, not metadata. It is now one `_State/loadout/harmony/index-<version>.json`, keyed by a signature over every `path|size|mtime`, and the mod walk skips `Textures` / `Sounds` / `Languages` / `Defs` / `Patches` / `Source` / `obj` / `.git`. 8.7 s → 3.8 s cold, 3.0 s warm; DLL count 1,403 → 1,133 because `Source/*/bin` and `obj` leftovers are never loaded by the game.
+
 ## [0.6.0] — 2026-12-02
 
 ### Changed — retarget to net10.0, and a download that needs no runtime

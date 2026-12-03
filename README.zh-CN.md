@@ -111,6 +111,8 @@ dotnet build -c Release src/RimworldBuildMCP
 | `full_check` | 一键体检：排序 + packageId 顶替 + 内容指纹 + 最新存档，四件事一次调用，返回 `level`（`blocking` / `review` / `clean`）、分段摘要和排好序的下一步。开排查先跑它，不用逐个问 |
 | `check_assets` | 贴图引用核对：索引原版资产（`Assets.zip`，含各 DLC）与所有启用模组的 `Textures`，扫 Defs 里的 `texPath` / `texturePath`，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总。缺图在游戏里就是粉图/白图 |
 | `emit_client_config` | 生成 `mcpServers` JSON 片段（带 `RIMWORLD_ROOT`），按解压目录推断三个 exe 的位置，并说明各客户端该贴到哪里。只出文本，不写任何客户端配置 |
+| `save_defs` | 存档 Def 对账：`.rws` 里每一处 `<def>` 对 Core / DLC / 启用模组的 Defs 与 Patches 里的 defName。缺的那些回头指到「已安装但没启用」的模组；蓝图/框架、尸体/肉、资质、图纸、成瘾这类代码生成的 def 单独标出来，不算问题 |
+| `patch_overlap` | Harmony 重叠：从启用模组 DLL 元数据里读所有 `[HarmonyPatch]` 目标（不加载程序集），按方法聚合，列出被 2 个以上模组同时补的方法与补丁类型。约 1.1k 个 DLL、4 秒左右，之后走缓存 |
 
 ### rimworld-build
 

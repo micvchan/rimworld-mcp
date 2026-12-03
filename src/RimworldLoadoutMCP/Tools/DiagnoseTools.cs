@@ -394,6 +394,250 @@ internal static class DiagnoseTools
         });
     }
 
+    // ────────────────────────────── 存档 Def 审计 ──────────────────────────────
+
+    [McpServerTool(Name = "save_defs", ReadOnly = true, Idempotent = true),
+     Description("核对存档里的 Def 引用：把 .rws 中每一处 <def>X</def> 和当前启用配置（Core / DLC / 启用模组的 Defs 与 Patches）里出现过的 defName 对账，列出存档要用、现在却没有定义的项，并回头查这些定义是不是待在某个「存档里列了、但你没启用」的模组里。适合「读档报 Could not find Def / 东西变红字 / 建筑消失」。只读存档与 XML，不加载游戏程序集、不改存档。")]
+    public static string SaveDefsAudit(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("存档绝对路径；不传则取该版本 Saves 目录下最新的一份")] string? path = null,
+        [Description("最多列多少条缺失项，默认 25")] int top = 25,
+        [Description("只看名字包含该字符串的缺失项（不区分大小写）")] string? filter = null,
+        [Description("是否到未启用模组里找定义归属，默认 true；关掉会快一些但只说「没定义」")] bool searchDisabled = true,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var savePath = string.IsNullOrWhiteSpace(path) ? LatestSave(r, version) : path!;
+        if (string.IsNullOrWhiteSpace(savePath) || !File.Exists(savePath))
+            return Json(new
+            {
+                error = "save_not_found",
+                message = $"没有找到存档：{savePath}",
+                hint = $@"传 path，或确认 {r}\{version}-SaveData\Saves 下有 .rws"
+            });
+
+        var sw = Stopwatch.StartNew();
+        string text;
+        try { text = SaveDefs.ReadText(savePath); }
+        catch (Exception ex) { return Json(new { error = "save_read_failed", message = ex.Message, save = savePath }); }
+
+        var cat = LoadoutCatalog.Build(r, version);
+        var (defined, defFiles) = SaveDefs.Inventory(r, version, cat);
+        var refs = SaveDefs.References(text);
+        var saveIds = SaveDefs.SaveModIds(text);
+
+        var activeIds = new HashSet<string>(cat.ActiveIds, StringComparer.OrdinalIgnoreCase);
+        var missing = refs.Where(x => !defined.Contains(x.DefName)).ToList();
+        if (!string.IsNullOrWhiteSpace(filter))
+            missing = missing.Where(x => x.DefName.Contains(filter!, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // 只在「存档里列了、当前没启用」的模组里找归属：这是最可能的原因，也把搜索面收窄到几个目录。
+        var candidates = searchDisabled
+            ? cat.Mods.Where(m => !m.Active && Directory.Exists(m.Dir)).ToList()
+            : new List<ModMeta>();
+        var disabledIndex = candidates.Count > 0 && missing.Count > 0
+            ? SaveDefs.Index(candidates)
+            : new Dictionary<string, ModMeta>(StringComparer.Ordinal);
+
+        foreach (var m in missing)
+        {
+            if (!disabledIndex.TryGetValue(m.DefName, out var owner)) continue;
+            m.Owner = string.IsNullOrWhiteSpace(owner.Name) ? owner.Folder : owner.Name;
+            m.OwnerPackageId = owner.PackageId;
+        }
+
+        var attributed = missing.Count(m => m.Owner.Length > 0);
+        var orphan = missing.Count - attributed;
+        var saveOnlyMods = saveIds.Count(id => !activeIds.Contains(id));
+
+        // 这几类 def 是游戏在代码里按 ThingDef / 技能 / 配方现生成的，XML 里本来就搜不到，不该当成问题。
+        static string? Generated(string name)
+        {
+            if (name.StartsWith("Blueprint_", StringComparison.Ordinal) || name.StartsWith("Frame_", StringComparison.Ordinal))
+                return "蓝图/框架（由 ThingDef 生成）";
+            if (name.StartsWith("Corpse_", StringComparison.Ordinal) || name.StartsWith("Meat_", StringComparison.Ordinal))
+                return "尸体/肉（由 ThingDef 生成）";
+            if (name.StartsWith("Aptitude", StringComparison.Ordinal)) return "资质特质（由技能生成）";
+            if (name.StartsWith("Techprint_", StringComparison.Ordinal)) return "图纸（由配方生成）";
+            if (name.StartsWith("ChemicalDependency_", StringComparison.Ordinal) || name.StartsWith("AddictionImmune_", StringComparison.Ordinal))
+                return "成瘾/免疫特质（由化学与药物生成）";
+            return null;
+        }
+
+        var generated = missing.Count(m => Generated(m.DefName) != null);
+        var unexplained = missing.Count - attributed - generated;
+
+        var ranked = missing.OrderByDescending(m => m.Count).ThenBy(m => m.DefName, StringComparer.Ordinal).ToList();
+
+        return Json(new
+        {
+            version,
+            save = savePath,
+            saveMods = saveIds.Count,
+            saveModsNotEnabled = saveOnlyMods,
+            defined = defined.Count,
+            defFiles,
+            references = refs.Sum(x => x.Count),
+            distinctRefs = refs.Count,
+            missing = missing.Count,
+            missingRefs = missing.Sum(x => x.Count),
+            attributedToDisabledMods = attributed,
+            codeGenerated = generated,
+            unexplained,
+            top = ranked.Take(top).Select(m => new
+            {
+                def = m.DefName,
+                count = m.Count,
+                owner = m.Owner.Length > 0 ? m.Owner : null,
+                ownerPackageId = m.Owner.Length > 0 ? m.OwnerPackageId : null,
+                kind = Generated(m.DefName)
+            }).ToList(),
+            elapsedMs = sw.ElapsedMilliseconds,
+            verdict = unexplained == 0
+                ? attributed == 0
+                    ? "存档引用的 Def 都能解释：有定义的都有，剩下的都是游戏代码生成的蓝图/框架/资质"
+                    : $"{missing.Count} 个 def 没有定义，但都能对到「已安装但没启用」的模组"
+                : $"{unexplained} 个 def 既没有定义、也不在已安装的模组里：读档时会报 Could not find Def，通常表现为红字、对象消失或空引用",
+            note = orphan > 0
+                ? "noDefinitionAnywhere 里有一部分是游戏在代码里生成的 def（Blueprint_xx / Frame_xx 由 ThingDef 生成，Aptitude* 由技能生成），XML 里本来就没有，属正常；真正要处理的是 attributedToDisabledMods 那批——把对应模组启用回来即可。"
+                : "缺失项全部指向「已安装但没启用」的模组：把对应模组启用回来即可。"
+        });
+    }
+
+    // ────────────────────────────── Harmony 重叠 ──────────────────────────────
+
+    [McpServerTool(Name = "patch_overlap", ReadOnly = true, Idempotent = true),
+     Description("查 Harmony 补丁重叠：从启用模组的 DLL 元数据里读出所有 [HarmonyPatch] 目标（不加载、不执行程序集），按「补的是同一个方法」聚合，列出被两个及以上模组同时补的方法，并标出补丁类型（prefix / postfix / transpiler）。多人补同一处是「装完就崩、单独装没事」的常见来源。只读 DLL，第一次扫会慢一些，结果按文件哈希缓存。")]
+    public static string PatchOverlap(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("只看目标名包含该字符串的项，例如 \"Verse.Pawn\" 或 \"Tick\"")] string? target = null,
+        [Description("最多列多少组重叠，默认 20")] int top = 20,
+        [Description("只统计游戏自身的类型（Verse / RimWorld），默认 true；关掉会把 UnityEngine / System 也算进来")] bool gamesOnly = true,
+        [Description("最少几个模组补同一处才算重叠，默认 2")] int minMods = 2,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var sw = Stopwatch.StartNew();
+        var cat = LoadoutCatalog.Build(r, version);
+        var cacheDir = Path.Combine(LoadoutCatalog.StateDir(r), "harmony");
+
+        string[] otherVersions = { "1.4", "1.5", "1.6", "1.7" };
+        var dlls = new List<(string Dll, ModMeta Mod)>();
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in cat.Mods)
+        {
+            if (!m.Active || string.IsNullOrWhiteSpace(m.Dir) || !Directory.Exists(m.Dir)) continue;
+            // Mods 下的 junction 和工坊原件是同一个物理目录，按真实路径去重，别把同一份 DLL 数两遍。
+            if (!seenDirs.Add(ModGuard.RealKey(m.Dir))) continue;
+            try
+            {
+                foreach (var f in ModDlls(m.Dir))
+                {
+                    // 只取该版本要加载的那份：别的版本目录里的 DLL 运行时不会被加载。
+                    var seg = "\\" + f.Replace('/', '\\');
+                    if (otherVersions.Any(v => v != version && seg.Contains("\\" + v + "\\", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    dlls.Add((f, m));
+                }
+            }
+            catch { }
+        }
+
+        var byTarget = new Dictionary<string, Dictionary<string, (ModMeta Mod, int Patches, HashSet<string> Kinds)>>(StringComparer.Ordinal);
+        var scanned = 0;
+
+        var patchByDll = HarmonyMap.Batch(dlls.Select(d => d.Dll).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), cacheDir, version);
+        foreach (var item in dlls)
+        {
+            if (!patchByDll.TryGetValue(item.Dll, out var entries) || entries.Count == 0) continue;
+            scanned++;
+            foreach (var e in entries)
+            {
+                if (gamesOnly && !(e.Target.StartsWith("Verse.", StringComparison.Ordinal) || e.Target.StartsWith("RimWorld.", StringComparison.Ordinal)))
+                    continue;
+                if (!string.IsNullOrWhiteSpace(target) && !e.Target.Contains(target!, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!byTarget.TryGetValue(e.Target, out var mods))
+                {
+                    mods = new Dictionary<string, (ModMeta, int, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
+                    byTarget[e.Target] = mods;
+                }
+                var key = string.IsNullOrWhiteSpace(item.Mod.PackageId) ? item.Mod.Folder : item.Mod.PackageId;
+                if (!mods.TryGetValue(key, out var cur))
+                    cur = (item.Mod, 0, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                mods[key] = (cur.Item1, cur.Item2 + 1, cur.Item3.Concat(e.Kinds).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            }
+        }
+
+        var groups = byTarget
+            .Where(kv => kv.Value.Count >= Math.Max(2, minMods))
+            .Select(kv => new
+            {
+                target = kv.Key,
+                modCount = kv.Value.Count,
+                patches = kv.Value.Values.Sum(v => v.Patches),
+                mods = kv.Value.Values
+                    .OrderByDescending(v => v.Patches)
+                    .Select(v => new
+                    {
+                        mod = string.IsNullOrWhiteSpace(v.Mod.Name) ? v.Mod.Folder : v.Mod.Name,
+                        packageId = v.Mod.PackageId,
+                        patches = v.Patches,
+                        kinds = v.Kinds.OrderBy(k => k, StringComparer.Ordinal).ToList()
+                    }).ToList()
+            })
+            .OrderByDescending(g => g.modCount)
+            .ThenByDescending(g => g.patches)
+            .ThenBy(g => g.target, StringComparer.Ordinal)
+            .ToList();
+
+        var hot = groups.Count(g => g.modCount >= 3);
+
+        return Json(new
+        {
+            version,
+            dlls = dlls.Count,
+            dllsWithPatches = scanned,
+            targets = byTarget.Count,
+            patches = byTarget.Values.Sum(v => v.Values.Sum(x => x.Patches)),
+            overlapTargets = groups.Count,
+            hotTargets = hot,
+            groups = groups.Take(top).ToList(),
+            elapsedMs = sw.ElapsedMilliseconds,
+            verdict = groups.Count == 0
+                ? "没有两个以上模组补同一个方法"
+                : $"{groups.Count} 个方法被多个模组同时补，其中 {hot} 个有 3 个以上模组；同一处补丁越多，装起来越容易出现「单独装没事、一起装就崩」",
+            note = "只认特性写法（[HarmonyPatch]）；代码里手写 harmony.Patch(...) 的目标读不到。transpiler 之间、两个 prefix 都返回 false 才是真冲突，重叠本身只是风险信号，要定位具体冲突仍需按模组二分。"
+        });
+    }
+
+    /// <summary>
+    /// 只找 DLL，顺手跳过贴图 / 音频 / 语言包这些大目录——整棵模组树走一遍要七八秒，
+    /// 而这些目录里不可能有程序集。
+    /// </summary>
+    private static IEnumerable<string> ModDlls(string modDir)
+    {
+        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Textures", "Sounds", "Languages", "Defs", "Patches", "Source", "obj", ".git"
+        };
+        var stack = new Stack<string>();
+        stack.Push(modDir);
+        while (stack.Count > 0)
+        {
+            var dir = stack.Pop();
+            string[] files;
+            try { files = Directory.GetFiles(dir, "*.dll"); } catch { continue; }
+            foreach (var f in files) yield return f;
+
+            string[] subs;
+            try { subs = Directory.GetDirectories(dir); } catch { continue; }
+            foreach (var s in subs)
+                if (!skip.Contains(Path.GetFileName(s))) stack.Push(s);
+        }
+    }
+
     private static string? FindExe(string? hint, string fileName)
     {
         var starts = new List<string>();

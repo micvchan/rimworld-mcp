@@ -40,6 +40,15 @@
 - `duplicatePaths` 不再把「模组覆盖原版贴图」算成重复——那是常态。现在只算两个及以上**模组**提供同一路径：1,012 → 448。
 - 抽查过，是真缺不是解析噪声：`VanillaExpanded.VFEPropsandDecor`（484 条）引用的 `Things/Wrecks/Wreck_T3*` 只在装了载具包时才有，磁盘上确实找不到。
 
+### 新增 — 再来两个，补上前四个答不了的两个问题
+
+- **`save_defs`**（loadout，23 个工具）——存档对着配置核：`.rws` 里每一处 `<def>` 对上 Core、各 DLC、启用模组的 Defs 与 Patches 里的 defName，缺的那些再回头指到「已安装但没启用」的模组。游戏在代码里现造的 def——`Blueprint_*`、`Frame_*`、`Corpse_*`、`Meat_*`、`Aptitude*`、`Techprint_*`、`ChemicalDependency_*`、`AddictionImmune_*`——单独标成「生成」，不算坏。1.7 实机存档（631 模组）：108,235 处引用归并成 2,298 个不同 def，定义清单 29,189 个文件里 54,617 个 defName，缺 77 个，其中 76 个是代码生成，真孤儿 1 个（`BB_BunkBedTripleGuest`）。约 9 秒，全是读 XML。
+- **`patch_overlap`**（loadout）——从 DLL 元数据里读 `[HarmonyPatch]` 算 Harmony 重叠，不加载、不运行任何程序集：1,133 个 DLL（按版本目录筛过、junction 折算成一份物理副本、`Source/` 下的构建产物跳过）→ 552 个带补丁的 DLL、2,306 个目标、6,362 条补丁。493 个方法被两个以上模组补，205 个被三个以上补。这里排头的：`Verse.Pawn.GetGizmos`（16 个模组）、`Verse.Pawn.Kill`（14）、`RimWorld.PlaySettings.DoPlaySettingsGlobalControls`（11）。prefix / postfix / transpiler 从特性读，也从 `PatchAll` 隐式绑定的 `Prefix` / `Postfix` 方法名读。首扫约 3.8 秒，之后约 3.0 秒。
+
+### 变更 — 一个缓存索引，替代 1,400 个小文件
+
+- 原来每个 DLL 写一个 JSON，每次调用再把这堆文件全打开一遍：`patch_overlap` 的 7.6 秒大半花在遍历目录和开文件上，不是读元数据。现在是一个 `_State/loadout/harmony/index-<version>.json`，用「每个文件 path|size|mtime」的签名判断是否复用；遍历模组时跳过 `Textures` / `Sounds` / `Languages` / `Defs` / `Patches` / `Source` / `obj` / `.git`。8.7 秒 → 冷启 3.8 秒、命中 3.0 秒；DLL 数 1,403 → 1,133，因为 `Source/*/bin` 和 `obj` 里的构建产物游戏根本不会加载。
+
 ## [0.6.0] — 2026-12-02
 
 ### 变更 — 改用 net10.0，并提供不用装运行时的下载
