@@ -30,12 +30,13 @@ internal static class DiagnoseTools
     // ────────────────────────────── 一键体检 ──────────────────────────────
 
     [McpServerTool(Name = "full_check", ReadOnly = true, Idempotent = true),
-     Description("一次跑完只读体检：排序（重复 packageId / 缺依赖 / 版本不符 / 声明冲突）、packageId 顶替、内容指纹变化、最新存档与当前配置的匹配，汇总成一个总判定（clean / review / blocking）和一份按严重程度排序的待修清单。适合「先看看这台机器有没有事」；单项细节仍用 check_load_order / check_shadow / check_fingerprint / check_save。不改任何文件。")]
+     Description("一次跑完只读体检：排序（重复 packageId / 缺依赖 / 版本不符 / 声明冲突）、packageId 顶替、内容指纹变化、最新存档与当前配置的匹配，汇总成一个总判定（clean / review / blocking）和一份按严重程度排序的待修清单。适合「先看看这台机器有没有事」；单项细节仍用 check_load_order / check_shadow / check_fingerprint / check_save。deep=true 时再并上存档 Def 对账（save_defs）和 Harmony 补丁重叠（patch_overlap），多花十几秒，要读存档 XML 和所有启用模组的 DLL。不改任何文件。")]
     public static string FullCheck(
         [Description("游戏版本，默认 1.7")] string version = "1.7",
         [Description("每节最多列多少条，默认 10")] int top = 10,
         [Description("是否顺便检查最新存档与当前配置，默认 true")] bool includeSave = true,
         [Description("是否比对内容指纹台账，默认 true（没台账时只提示，不算问题）")] bool includeFingerprint = true,
+        [Description("是否连存档 Def 对账和 Harmony 补丁重叠一起跑，默认 false；开了会多花十几秒（要读 XML 和所有 DLL）")] bool deep = false,
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
@@ -155,6 +156,19 @@ internal static class DiagnoseTools
             }
         }
 
+        // ⑤ 深度项：存档 Def 对账 + Harmony 补丁重叠（各多花几秒到十几秒，默认不跑）
+        if (deep)
+        {
+            var (defsSection, defsWarning, defsNext) = DeepSaveDefs(r, version, top);
+            if (defsSection != null) sections.Add(defsSection);
+            if (defsWarning) warnings += 1;
+            if (defsNext != null) next.Add(defsNext);
+
+            var (patchSection, patchNext) = DeepPatchOverlap(r, version, top);
+            if (patchSection != null) sections.Add(patchSection);
+            if (patchNext != null) next.Add(patchNext);
+        }
+
         var level = errors > 0 ? "blocking" : warnings > 0 ? "review" : "clean";
         var summary = level switch
         {
@@ -175,6 +189,107 @@ internal static class DiagnoseTools
             durationMs = sw.ElapsedMilliseconds,
             note = "全部只读：不改 ModsConfig、不动模组目录、不加载模组程序集。"
         });
+    }
+
+    /// <summary>
+    /// full_check 的深度项一：直接调 save_defs 拿结果，只取汇总和几条代表项。
+    /// 走同一个工具方法，数字不会和单独调用不一致。
+    /// </summary>
+    private static (object? Section, bool Warning, string? Next) DeepSaveDefs(string r, string version, int top)
+    {
+        string raw;
+        try { raw = SaveDefsAudit(version, null, Math.Clamp(top, 1, 5), null, true, true, r); }
+        catch (Exception ex)
+        {
+            return (new { name = "defs", level = "info", headline = "存档 Def 对账没跑起来：" + ex.Message, counts = new { }, top = Array.Empty<object>() }, false, null);
+        }
+
+        using var doc = JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("error", out var err))
+            return (new
+            {
+                name = "defs",
+                level = "info",
+                headline = "跳过存档 Def 对账：" + (root.TryGetProperty("message", out var msg) ? msg.GetString() : err.GetString()),
+                counts = new { },
+                top = Array.Empty<object>()
+            }, false, null);
+
+        var missing = root.GetProperty("missing").GetInt32();
+        var unexplained = root.GetProperty("unexplained").GetInt32();
+        var attributed = root.GetProperty("attributedToDisabledMods").GetInt32();
+        var generated = root.GetProperty("codeGenerated").GetInt32();
+        var inMods = root.GetProperty("codeGeneratedInMods").GetInt32();
+
+        var section = new
+        {
+            name = "defs",
+            level = unexplained > 0 ? "warning" : "ok",
+            headline = unexplained > 0
+                ? $"{missing} 个 def 没有定义，其中 {unexplained} 个连已安装模组里都找不到"
+                : missing == 0
+                    ? "存档引用的 Def 全都有定义"
+                    : $"{missing} 个 def 没有定义，但都解释得通（代码生成 / 装在没启用的模组里）",
+            counts = new { missing, attributedToDisabledMods = attributed, codeGenerated = generated, codeGeneratedInMods = inMods, unexplained },
+            top = root.GetProperty("top").Clone()
+        };
+
+        var nextText = unexplained > 0
+            ? $"存档里有 {unexplained} 个 def 既没定义、也不在已安装模组里：用 save_defs 看具体是哪些，确认是不是删过模组。"
+            : null;
+        return (section, unexplained > 0, nextText);
+    }
+
+    /// <summary>
+    /// full_check 的深度项二：Harmony 补丁重叠。重叠本身只是风险信号，所以这一节只给 info，不抬总判定。
+    /// </summary>
+    private static (object? Section, string? Next) DeepPatchOverlap(string r, string version, int top)
+    {
+        string raw;
+        try { raw = PatchOverlap(version, null, Math.Clamp(top, 1, 5), true, 2, r); }
+        catch (Exception ex)
+        {
+            return (new { name = "patches", level = "info", headline = "Harmony 补丁扫描没跑起来：" + ex.Message, counts = new { }, top = Array.Empty<object>() }, null);
+        }
+
+        using var doc = JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("error", out var err))
+            return (new
+            {
+                name = "patches",
+                level = "info",
+                headline = "跳过补丁扫描：" + (root.TryGetProperty("message", out var msg) ? msg.GetString() : err.GetString()),
+                counts = new { },
+                top = Array.Empty<object>()
+            }, null);
+
+        int Get(string name) => root.TryGetProperty(name, out var v) ? v.GetInt32() : 0;
+
+        var dlls = Get("dlls");
+        var withPatches = Get("dllsWithPatches");
+        var targets = Get("targets");
+        var patches = Get("patches");
+        var overlap = Get("overlapTargets");
+        var hot = Get("hotTargets");
+        var manual = Get("manualTargets");
+
+        var section = new
+        {
+            name = "patches",
+            level = "info",
+            headline = overlap == 0
+                ? "没有两个以上模组补同一个方法"
+                : $"{overlap} 个方法被两个以上模组同时补，{hot} 个有三个以上",
+            counts = new { dlls, dllsWithPatches = withPatches, targets, patches, overlapTargets = overlap, hotTargets = hot, manualTargets = manual },
+            top = root.GetProperty("groups").Clone()
+        };
+
+        var nextText = hot > 0
+            ? $"{hot} 个方法被 3 个以上模组同时补：装齐之后如果出现「单独装没事、一起装就崩」，优先从这些方法所在模组里二分。"
+            : null;
+        return (section, nextText);
     }
 
     private static (object Section, string? Next, int MissingCount)? CheckLatestSave(string r, string version, LoadoutCatalog cat)

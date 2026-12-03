@@ -108,7 +108,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `save_plain` | 把存档解压成纯文本副本，交给没装压缩模组的玩家也能读；原文件不动，输出会再读一遍作为证明 |
 | `interop_status` | 看这套 MCP 与邻居的分工：十项能力各由谁负责，以及哪些工具已按 `_State/mcp-interop.json` 让位（让位的不会出现在 `tools/list`）。回答「这活该用哪个 MCP」先看它 |
 | `set_interop` | 登记或撤销让位：`shadow` 传工具名（逗号分隔），`by` 写提供方（如 `ToumanLin/RimArcho`），`reason` 写为什么它更合适；`unshadow` 恢复。写入 `_State/mcp-interop.json`，立即生效。必须 `confirm=true` |
-| `full_check` | 一键体检：排序 + packageId 顶替 + 内容指纹 + 最新存档，四件事一次调用，返回 `level`（`blocking` / `review` / `clean`）、分段摘要和排好序的下一步。开排查先跑它，不用逐个问 |
+| `full_check` | 一键体检：排序 + packageId 顶替 + 内容指纹 + 最新存档，四件事一次调用，返回 `level`（`blocking` / `review` / `clean`）、分段摘要和排好序的下一步。开排查先跑它，不用逐个问。`deep=true` 再把 `save_defs`（存档 Def 对账）和 `patch_overlap`（补丁重叠）并进来，多花十几秒，要读所有启用模组的 DLL |
 | `check_assets` | 贴图引用核对：索引原版资产（`Assets.zip`，含各 DLC）与所有启用模组的 `Textures`，扫 Defs 里的 `texPath` / `texturePath`，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总。缺图在游戏里就是粉图/白图 |
 | `emit_client_config` | 生成 `mcpServers` JSON 片段（带 `RIMWORLD_ROOT`），按解压目录推断三个 exe 的位置，并说明各客户端该贴到哪里。只出文本，不写任何客户端配置 |
 | `save_defs` | 存档 Def 对账：`.rws` 里每一处 `<def>` 对 Core / DLC / 启用模组的 Defs 与 Patches 里的 defName。缺的那些先回头指到「已安装但没启用」的模组，再去启用模组 DLL 的字节里找这个名字（UTF-16 字面量 / UTF-8 常量都查），模组在代码里 new 出来的 def 能说出是哪个模组；蓝图/框架、尸体/肉、资质、图纸、成瘾这类游戏自己生成的 def 单独标出来，不算问题 |

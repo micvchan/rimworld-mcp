@@ -26,7 +26,7 @@ public static class Program
         11. av_scan_all：批量遍历所选模组（默认本地 Mods + 工坊全部）的代码与可执行文件（DLL/.rimunity/exe/scr/com/pif/msi/cpl），走 av_check 同一套按哈希缓存的判定，串行调用。默认 noop_source；引擎命中只是弱线索，不能单独定高危。
         12. interop_status：看与其他 RimWorld MCP 的能力分工（十项能力各归谁、哪些工具已让位）。
         13. set_interop：登记/撤销「哪个工具让位给哪个 MCP」，写 _State\\mcp-interop.json，必须 confirm=true。
-        14. full_check：一键体检。把排序（check_load_order）、顶替（check_shadow）、指纹（check_fingerprint）、最新存档（check_save）四件事合成一次调用，返回 level（blocking / review / clean）、分段摘要和按优先级排好的下一步。排查第一句话就用它，省得逐个工具问。
+        14. full_check：一键体检。把排序（check_load_order）、顶替（check_shadow）、指纹（check_fingerprint）、最新存档（check_save）四件事合成一次调用，返回 level（blocking / review / clean）、分段摘要和按优先级排好的下一步。排查第一句话就用它，省得逐个工具问。要走遍存档和 DLL 的深层（save_defs 的 Def 对账 + patch_overlap 的补丁重叠）加 deep=true，这一档多花十几秒。
         15. check_assets：贴图引用核对。索引原版资产（Assets.zip，含各 DLC）与启用模组的 Textures 目录，扫所有 Defs 里的 texPath / texturePath，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总缺失条数。缺图在游戏里就是粉图/白图。
         16. emit_client_config：生成 MCP 客户端配置片段（mcpServers JSON，含 RIMWORLD_ROOT），按解压目录推断三个 exe 的位置，并说清各客户端该贴到哪里。只生成文本，不写任何配置文件。
         17. save_defs：存档 Def 对账。把 .rws 里每一处 <def> 和当前配置（Core / DLC / 启用模组的 Defs 与 Patches）里的 defName 比，列出存档要用、现在却没定义的项：先回头指到「已安装但没启用」的模组，再去启用模组 DLL 的字节里找这个名字（UTF-16 字面量 / UTF-8 常量都查），模组代码里 new 出来的 def 能说出是哪个模组；蓝图/框架、尸体/肉、资质、图纸、成瘾这类游戏自己生成的 def 单独标出来，不算问题。
