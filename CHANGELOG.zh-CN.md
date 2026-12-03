@@ -29,6 +29,13 @@
 - **`emit_client_config`**（loadout）——生成三个服务的 `mcpServers` 片段，`RIMWORLD_ROOT` 填好，按运行中的服务逐级往上找 exe（源码检出时三个 `bin/Release` 都能找到），并说明各客户端该贴到哪。只出文本，不写任何客户端配置。
 - **`report_bundle`**（log，6 个工具）——把一次分析合成可直接粘贴的 Markdown：整体统计、高频签名（带指向模组与置信度）、可疑模组表、排好序的下一步。就是为「把日志贴出去求人看」这个场景做的。只读。
 
+### 新增 — `suspect`：把报错栈放到补丁表旁边
+
+- **`suspect`**（loadout，24 个工具）——「200–400 个模组里到底哪个在搞我」这个问题的入口。按修改时间找日志（`<root>/<版本>-SaveData/Player.log`、RimArcho 的 `ArchoMonitor.log` 与 `-prev`、`RimDoctor/Logs/*.log`、LocalLow 的 `Player.log`），Unity 明文栈和 RimArcho 的 JSON-lines 都读，只保留落在「别人补过的方法」上的栈帧。目标精确相同给满权重；只是撞上同一个**类型**的别的方法的，降权并标 `match: sameType`；warning（不是 `Exception` 开头）的栈只算异常栈的四分之一。每条候选都带原始报错文本，可以拿去反驳，而不是只能信。
+
+  更有用的那一半：日志是 RimArcho 的话，里面本来就带 `context.relatedModIds` 和 `roles`——哪个模组在补的那一侧、哪个只是出现在栈里。这部分作为 `attribution` 输出，另加 patch→stack 配对 `pairs`；它比从补丁表反推更可信，两者冲突时看 `note` 的说明。维护者这台 1.7 上：530 行、524 条报错、413 个非引擎栈帧、其中 9 个能找到补丁，2.7–3.0 秒。日志自己把 Loading Progress 标成 167 条报错的补丁方、把 `local.micvchan.compat17` 标进 176 个栈——正是没有这半边时只能靠猜的那一对。
+
+  明确不做的：运行中拦截错误（那是 Harmony 补丁类模组的活）、自动二分启动游戏（rimbisect 已经做了）、以及判定某个补丁「写错了」——栈落在原版方法上只说明补丁在这条路径上，不说明它是 bug 源头。`ArchoMonitor.log` 还被 RimArcho 占着时，用 `FileShare.ReadWrite | FileShare.Delete` 打开；真打不开就返回 `{error: "log_read_failed", log}`，而不是抛一段读取器自己的栈。
 ### 修复 — `check_shadow` 把 junction 当成第二份副本
 
 - `Mods\` 下有些目录是指向 `steamapps\workshop\content\294100\<id>` 的 junction，同一个物理目录被两条路径各枚举一次，就成了两份副本——573 组 `high` 里有 355 组是假的。`BuildShadow` 现在先按解析后的真实路径（`DirectoryInfo.LinkTarget` → 全路径 → 小写）在组内去重再分组：**573 → 218**。剩下 218 组是真的两份物理副本（本地 `P_<id>` 移植包对着工坊原件），这正是这个工具该报的状态。`full_check` 沿用修正后的口径。

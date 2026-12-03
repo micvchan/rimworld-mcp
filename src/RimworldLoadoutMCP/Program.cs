@@ -31,11 +31,13 @@ public static class Program
         16. emit_client_config：生成 MCP 客户端配置片段（mcpServers JSON，含 RIMWORLD_ROOT），按解压目录推断三个 exe 的位置，并说清各客户端该贴到哪里。只生成文本，不写任何配置文件。
         17. save_defs：存档 Def 对账。把 .rws 里每一处 <def> 和当前配置（Core / DLC / 启用模组的 Defs 与 Patches）里的 defName 比，列出存档要用、现在却没定义的项：先回头指到「已安装但没启用」的模组，再去启用模组 DLL 的字节里找这个名字（UTF-16 字面量 / UTF-8 常量都查），模组代码里 new 出来的 def 能说出是哪个模组；蓝图/框架、尸体/肉、资质、图纸、成瘾这类游戏自己生成的 def 单独标出来，不算问题。
         18. patch_overlap：Harmony 重叠。[HarmonyPatch] 特性精确读；代码里手写 harmony.Patch(...) 的，从方法体里的 ldtoken 反推目标并标成 manual（字节级扫描，不是完整 IL 解码）。按方法聚合，列出被 2 个以上模组同时补的方法与补丁类型。第一次扫约 3 秒，之后走缓存。
+        19. suspect：把报错栈和补丁重叠对起来，给「最可能是哪几个模组」的候选。日志按修改时间自动找（Player.log、RimArcho 的 ArchoMonitor.log、RimDoctor 收集的），Unity 明文栈与 JSON-lines 都能读；栈帧落在被补过的方法上才算候选，目标精确相同给满权重、只撞到同类型的别的方法降权并标 match=sameType。如果日志是 RimArcho 格式、自带 relatedModIds / roles，会直接输出它自己的归因（attribution：谁被标成补丁方、谁在栈里）与 patch→stack 配对，这比反推可信，两条不一致时以日志归因为准。只给候选，不判定谁对谁错。
 
         典型流程：
         - 只想先看整体：full_check(version) → level=blocking 先修 errors，review 看 shadow/指纹/存档差异，clean 就可以直接进游戏。
         - 新增模组后：list_mods 确认被识别、packageId 没重复 → check_load_order 看有没有硬错误 → sort_plan 看会搬什么 → sort_apply(confirm=true) → 启动游戏 → check_save 确认存档可载入 → save_baseline(confirm=true, saveVerified=true)。
         - 排查「进游戏缺 Def」：check_save 先看存档用了哪些没启用的模组，再 check_load_order 看依赖链。
+        - 进游戏就炸、日志一大片红：suspect(version) 拿候选模组和配对 → patch_overlap 看那处被谁补过 → 停掉其中一个再启动一次确认。
         - 装来路不明的模组：先别启用 → check_shadow 看有没有撞车/改包痕迹 → 用 rimworld-build 的 scan_mod 静态扫一遍 → 确认干净再启用 → save_baseline 记指纹 → 之后每次更新跑 check_fingerprint 复查。
 
         约定：

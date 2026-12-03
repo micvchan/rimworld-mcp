@@ -305,6 +305,472 @@ internal static class DiagnoseTools
         return (section, nextText);
     }
 
+    // ────────────────────────── 冲突候选：日志 × 补丁重叠 ──────────────────────────
+
+    [McpServerTool(Name = "suspect", ReadOnly = true, Idempotent = true),
+     Description("给一份日志，回答「最可能是哪几个模组在打架」：把报错栈帧里的「类型.方法」拿去和 patch_overlap 的数据对齐——这个方法被几个模组、以什么方式（prefix / postfix / transpiler / manual）补过，多条不同报错都落在同一处的排前面。只出候选和依据，不下判定：栈帧落在原版方法上不等于补丁有错，transpiler 改坏也可能崩在别处，结论要用二分验证。只读日志和 DLL。")]
+    public static string Suspect(
+        [Description("游戏版本，默认 1.7")] string version = "1.7",
+        [Description("日志绝对路径；不传则按 <root>/<ver>-SaveData/Player.log → RimDoctor 日志 → ArchoMonitor → LocalLow 的 Player.log 依次取最新")] string? path = null,
+        [Description("最多读多少行，默认 200000")] int maxLines = 200000,
+        [Description("最多列多少个候选目标，默认 10")] int top = 10,
+        [Description("至少几个模组补同一处才算候选，默认 2")] int minMods = 2,
+        [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
+    {
+        var r = Root(root);
+        var sw = Stopwatch.StartNew();
+        var logPath = ResolveSuspectLog(r, version, path);
+        if (logPath == null)
+            return Json(new { error = "log_not_found", message = $"没找到日志：{path ?? "(自动)"}。先跑一次游戏，或用 list_logs 看有哪些。" });
+
+        var info = new FileInfo(logPath);
+        var lines = new List<string>();
+        var read = 0;
+        try
+        {
+            // 日志可能正被游戏 / RimArcho 打开着，必须允许共享读写
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs);
+            while (!sr.EndOfStream && read++ < Math.Max(1000, maxLines))
+                lines.Add(sr.ReadLine() ?? "");
+        }
+        catch (Exception ex)
+        {
+            return Json(new { error = "log_read_failed", message = $"读不了这份日志：{ex.Message}", log = logPath });
+        }
+
+        var sigs = ParseErrorSignatures(lines);
+        var frameWeights = new Dictionary<string, double>(StringComparer.Ordinal);  // Type.Method -> 加权分
+        var frameBestDepth = new Dictionary<string, int>(StringComparer.Ordinal);  // 最靠栈顶出现在第几帧
+        var frameSigs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var sig in sigs)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            // 只看栈顶前 6 帧：越深越像「加载管线」这种公共祖先；warning 的栈不如 exception 可信，权重降到四分之一
+            var scale = sig.IsException ? 1.0 : 0.25;
+            for (var i = 0; i < sig.Frames.Count && i < 6; i++)
+            {
+                var f = sig.Frames[i];
+                if (IsEngineFrame(f.Type)) continue;
+                var key = f.Type + "." + f.Method;
+                if (!seen.Add(key)) continue;
+                frameWeights[key] = frameWeights.GetValueOrDefault(key) + (40 - i * 6) * scale;
+                if (!frameBestDepth.TryGetValue(key, out var d) || i < d) frameBestDepth[key] = i;
+                if (!frameSigs.TryGetValue(key, out var list)) frameSigs[key] = list = new List<string>();
+                list.Add(sig.Head);
+            }
+        }
+
+        var cat = LoadoutCatalog.Build(r, version);
+        var cacheDir = Path.Combine(LoadoutCatalog.StateDir(r), "harmony");
+        var dlls = ActiveDlls(cat, version);
+        var patchByDll = HarmonyMap.Batch(dlls.Select(d => d.Dll).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), cacheDir, version + "-v3");
+
+        var byTarget = new Dictionary<string, Dictionary<string, (ModMeta Mod, int Patches, HashSet<string> Kinds)>>(StringComparer.Ordinal);
+        foreach (var item in dlls)
+        {
+            if (!patchByDll.TryGetValue(item.Dll, out var entries) || entries.Count == 0) continue;
+            foreach (var e in entries)
+            {
+                if (!byTarget.TryGetValue(e.Target, out var mods))
+                {
+                    mods = new Dictionary<string, (ModMeta, int, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
+                    byTarget[e.Target] = mods;
+                }
+                var key = string.IsNullOrWhiteSpace(item.Mod.PackageId) ? item.Mod.Folder : item.Mod.PackageId;
+                if (!mods.TryGetValue(key, out var cur)) cur = (item.Mod, 0, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                mods[key] = (cur.Item1, cur.Item2 + 1, cur.Item3.Concat(e.Kinds).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            }
+        }
+
+        var byType = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var t in byTarget.Keys)
+        {
+            var dot = t.LastIndexOf('.');
+            if (dot <= 0) continue;
+            var type = t.Substring(0, dot);
+            if (!byType.TryGetValue(type, out var list)) byType[type] = list = new List<string>();
+            list.Add(t);
+        }
+
+        var hits = new List<(string Target, string Key, double Factor, Dictionary<string, (ModMeta Mod, int Patches, HashSet<string> Kinds)> Mods)>();
+        var need = Math.Max(2, minMods);
+        foreach (var kv in frameWeights)
+        {
+            var key = kv.Key;
+            var dot = key.LastIndexOf('.');
+            if (dot <= 0) continue;
+            var type = key.Substring(0, dot);
+
+            // 补的正是这个方法的：最可信
+            if (byTarget.TryGetValue(key, out var exact) && exact.Count >= need)
+                hits.Add((key, key, 1.0, exact));
+
+            // 只补到同一个类型的别的方法：降权，而且只认栈顶两帧
+            if (!byType.TryGetValue(type, out var targets)) continue;
+            if (frameBestDepth.GetValueOrDefault(key, 99) > 2) continue;
+            foreach (var t in targets)
+            {
+                if (t == key) continue;
+                if (!byTarget.TryGetValue(t, out var mods) || mods.Count < need) continue;
+                hits.Add((t, key, 0.35, mods));
+            }
+        }
+
+        var suspectDtos = hits
+            .GroupBy(h => h.Target, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var mods = g.First().Mods;
+                var keys = g.GroupBy(x => x.Key).Select(k => (Key: k.Key, Factor: k.Max(x => x.Factor))).ToList();
+                var sigHeads = keys.SelectMany(k => frameSigs.GetValueOrDefault(k.Key) ?? new List<string>())
+                                   .Distinct(StringComparer.Ordinal).ToList();
+                // 同时出现在大半报错里的方法更像「公共祖先」而不是「出事那一行」，按出现比例压一压
+                var specificity = sigs.Count > 0 ? Math.Max(0.15, 1.0 - (double)sigHeads.Count / sigs.Count) : 1.0;
+                var score = (int)Math.Round((keys.Sum(k => frameWeights.GetValueOrDefault(k.Key) * k.Factor) + mods.Count * 2) * specificity);
+                return new
+                {
+                    target = g.Key,
+                    frames = keys.Select(k => k.Key).ToList(),
+                    match = keys.All(k => k.Factor >= 1.0) ? "exact" : "sameType",
+                    modCount = mods.Count,
+                    patches = mods.Values.Sum(v => v.Patches),
+                    kinds = mods.Values.SelectMany(v => v.Kinds).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                    mods = mods.Values.OrderByDescending(v => v.Patches).Take(6).Select(v => new
+                    {
+                        mod = string.IsNullOrWhiteSpace(v.Mod.Name) ? v.Mod.Folder : v.Mod.Name,
+                        packageId = v.Mod.PackageId,
+                        patches = v.Patches,
+                        kinds = v.Kinds.OrderBy(k => k, StringComparer.Ordinal).ToList()
+                    }).ToList(),
+                    signatures = sigHeads.Take(3).ToList(),
+                    signatureCount = sigHeads.Count,
+                    score
+                };
+            })
+            .OrderByDescending(x => x.score)
+            .ThenByDescending(x => x.modCount)
+            .Take(Math.Clamp(top, 1, 50))
+            .ToList();
+
+        var modRollup = suspectDtos
+            .SelectMany(s => s.mods.Select(m => (s.target, m.mod, m.packageId, s.score, s.signatureCount)))
+            .GroupBy(x => (x.mod, x.packageId))
+            .Select(g => new
+            {
+                mod = g.Key.mod,
+                packageId = g.Key.packageId,
+                targets = g.Select(x => x.target).Distinct(StringComparer.Ordinal).ToList(),
+                signatures = g.Max(x => x.signatureCount),
+                score = g.Sum(x => x.score)
+            })
+            .OrderByDescending(x => x.score)
+            .Take(10)
+            .ToList();
+
+        var totalFrames = frameWeights.Count;
+        var matchedFrames = hits.Select(h => h.Key).Distinct(StringComparer.Ordinal).Count();
+
+        // RimArcho 的日志自己标了「这条报错是哪个模组的补丁引起（patch）/ 哪个模组在栈里（stack）」，比从补丁表反推准得多
+        var nameById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in dlls)
+        {
+            var id = string.IsNullOrWhiteSpace(item.Mod.PackageId) ? item.Mod.Folder : item.Mod.PackageId;
+            nameById[id] = string.IsNullOrWhiteSpace(item.Mod.Name) ? item.Mod.Folder : item.Mod.Name;
+        }
+
+        var attrMods = new Dictionary<string, (int Patch, int Stack, HashSet<int> Sigs)>(StringComparer.OrdinalIgnoreCase);
+        var attrPairs = new Dictionary<(string Patch, string Stack), int>();
+        for (var si = 0; si < sigs.Count; si++)
+        {
+            var sig = sigs[si];
+            if (sig.Related.Count == 0) continue;
+            foreach (var (id, role) in sig.Related)
+            {
+                if (!attrMods.TryGetValue(id, out var st)) st = (0, 0, new HashSet<int>());
+                if (role.Equals("patch", StringComparison.OrdinalIgnoreCase)) st.Patch++;
+                else if (role.Equals("stack", StringComparison.OrdinalIgnoreCase)) st.Stack++;
+                st.Sigs.Add(si);
+                attrMods[id] = st;
+            }
+
+            var patchIds = sig.Related.Where(x => x.Role.Equals("patch", StringComparison.OrdinalIgnoreCase))
+                                      .Select(x => x.ModId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var stackIds = sig.Related.Where(x => x.Role.Equals("stack", StringComparison.OrdinalIgnoreCase))
+                                      .Select(x => x.ModId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var p in patchIds)
+                foreach (var s in stackIds)
+                {
+                    if (string.Equals(p, s, StringComparison.OrdinalIgnoreCase)) continue;
+                    var k = (p, s);
+                    attrPairs[k] = attrPairs.GetValueOrDefault(k) + 1;
+                }
+        }
+
+        var attribution = attrMods
+            .OrderByDescending(kv => kv.Value.Patch)
+            .ThenByDescending(kv => kv.Value.Sigs.Count)
+            .Take(Math.Clamp(top, 1, 50))
+            .Select(kv => new
+            {
+                packageId = kv.Key,
+                mod = nameById.GetValueOrDefault(kv.Key, kv.Key),
+                asPatch = kv.Value.Patch,
+                asStack = kv.Value.Stack,
+                signatures = kv.Value.Sigs.Count
+            })
+            .ToList();
+
+        var pairs = attrPairs
+            .OrderByDescending(kv => kv.Value)
+            .Take(10)
+            .Select(kv => new
+            {
+                patch = nameById.GetValueOrDefault(kv.Key.Patch, kv.Key.Patch),
+                patchId = kv.Key.Patch,
+                stack = nameById.GetValueOrDefault(kv.Key.Stack, kv.Key.Stack),
+                stackId = kv.Key.Stack,
+                signatures = kv.Value
+            })
+            .ToList();
+
+        var next = new List<string>();
+        var topPatcher = attribution.FirstOrDefault(a => a.asPatch > 0);
+        var topStacker = attribution.OrderByDescending(a => a.asStack).FirstOrDefault(a => a.asStack > 0);
+        if (sigs.Count == 0)
+            next.Add("这份日志里没有报错：要么一切正常，要么读错了文件（用 list_logs 确认哪份是最新的）。");
+        else if (topPatcher != null)
+        {
+            next.Add($"日志把 {topPatcher.mod} 标成了补丁方（{topPatcher.asPatch} 条报错的栈里出现过它补的方法）：先查它有没有新版本、有没有和别的模组抢同一处补丁；这只说明「它补的地方正好在栈上」，不等于它一定写错。");
+            if (topStacker != null && !string.Equals(topStacker.mod, topPatcher.mod, StringComparison.OrdinalIgnoreCase))
+                next.Add($"栈里最常出现的是 {topStacker.mod}（{topStacker.asStack} 条），它是「被补的对象」还是「路过」还需要用 patch_overlap 看一眼。");
+        }
+        else if (suspectDtos.Count == 0)
+            next.Add("报错栈里没有落在「被两个以上模组补过」的方法上：更可能是单个模组的自身 bug、缺 Def 或贴图，改用 log_summary 看归因、check_assets 查缺图。");
+        else
+        {
+            var names = modRollup.Take(2).Select(m => m.mod).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            if (names.Count > 0)
+                next.Add($"先验证 {string.Join(" 和 ", names)}：单独停一个跑一次，两个都停跑一次——两步就能分清是它们之一、还是组合才炸。");
+            next.Add("候选只是「栈落在了被多人补过的方法上」，不等于补丁写错；确认是哪个之后再去看那个模组有没有更新或已知兼容问题。");
+        }
+
+        return Json(new
+        {
+            log = new
+            {
+                path = logPath,
+                bytes = info.Length,
+                modified = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                lines = lines.Count,
+                format = lines.Any(x => x.TrimStart().StartsWith("{", StringComparison.Ordinal)) ? "json-lines" : "text"
+            },
+            errors = sigs.Count,
+            frames = totalFrames,
+            framesPatched = matchedFrames,
+            suspects = suspectDtos,
+            mods = modRollup,
+            attribution,
+            pairs,
+            verdict = sigs.Count == 0
+                ? "日志里没有报错"
+                : topPatcher != null
+                    ? $"{topPatcher.mod} 在 {topPatcher.asPatch} 条报错里被标成补丁方，栈里最常出现的是 {topStacker?.mod ?? "（未标注）"}"
+                    : topStacker != null
+                        ? $"日志没有标出抛出方，但 {topStacker.mod} 出现在 {topStacker.signatures} 条报错的栈里"
+                        : suspectDtos.Count == 0
+                            ? "报错和「多人补同一处」对不上，别从补丁重叠入手"
+                            : $"{suspectDtos.Count} 个方法既出现在报错栈里、又被多个模组补过；最可能是 {suspectDtos[0].target} 这一处",
+            next,
+            elapsedMs = sw.ElapsedMilliseconds,
+            note = $"读的是 {Path.GetFileName(logPath)}，解析了 {sigs.Count} 条报错、{totalFrames} 个非引擎栈帧，其中 {matchedFrames} 个能在补丁表里找到；{attrMods.Count} 个模组在日志里被直接标注。attribution 是日志自己的归因（最可信），suspects 是从补丁重叠反推的候选（只是线索），两者不一致时以 attribution 为准。"
+        });
+    }
+
+    private sealed class Frame
+    {
+        public string Type = "";
+        public string Method = "";
+    }
+
+    private sealed class Sig
+    {
+        public string Head = "";
+        public bool IsException;   // 真的抛异常（而不是加载期警告），警告的栈参考价值低
+        public List<Frame> Frames = new();
+        public List<(string ModId, string Role)> Related = new();   // 日志自己标的：哪个模组在补（patch）、哪个模组在栈里（stack）
+    }
+
+    private static bool IsEngineFrame(string type) =>
+        type.StartsWith("UnityEngine.", StringComparison.Ordinal)
+        || type.StartsWith("UnityEditor.", StringComparison.Ordinal)
+        || type.StartsWith("System.", StringComparison.Ordinal)
+        || type.StartsWith("Mono.", StringComparison.Ordinal)
+        || type.StartsWith("ModelContextProtocol.", StringComparison.Ordinal);
+
+    private static List<Sig> ParseErrorSignatures(List<string> lines)
+    {
+        var sigs = new List<Sig>();
+        Sig? cur = null;
+        foreach (var raw in lines)
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0) continue;
+
+            // 结构化日志：RimArcho 的 ArchoMonitor.log 一行一条 JSON，message / details 里带完整栈
+            if (line[0] == '{' && line[line.Length - 1] == '}')
+            {
+                cur = null;
+                var jsonSig = TryParseJsonLine(line);
+                if (jsonSig != null) sigs.Add(jsonSig);
+                continue;
+            }
+
+            var t = line.TrimStart();
+
+            if (t.StartsWith("at ", StringComparison.Ordinal))
+            {
+                if (cur == null || cur.Frames.Count >= 25) continue;
+                var f = ParseFrame(t);
+                if (f != null) cur.Frames.Add(f);
+                continue;
+            }
+
+            if (IsErrorHead(t))
+            {
+                cur = new Sig { Head = CleanHead(t), IsException = t.Contains("Exception", StringComparison.Ordinal) };
+                sigs.Add(cur);
+            }
+        }
+        return sigs;
+    }
+
+    private static Sig? TryParseJsonLine(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            var msg = root.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+            if (msg.Length == 0) return null;
+            var details = root.TryGetProperty("details", out var d) ? d.GetString() ?? "" : "";
+            var level = root.TryGetProperty("level", out var l) ? l.GetString() ?? "" : "";
+
+            var interesting = level.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+                || level.Equals("ERR", StringComparison.OrdinalIgnoreCase)
+                || level.Equals("WARNING", StringComparison.OrdinalIgnoreCase)
+                || level.Equals("WARN", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("Exception", StringComparison.Ordinal);
+            if (!interesting) return null;
+
+            var sig = new Sig
+            {
+                Head = CleanHead(msg),
+                IsException = msg.Contains("Exception", StringComparison.Ordinal)
+                    || level.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+                    || level.Equals("ERR", StringComparison.OrdinalIgnoreCase)
+            };
+            if (root.TryGetProperty("context", out var ctx) && ctx.ValueKind == JsonValueKind.Object)
+            {
+                var roles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (ctx.TryGetProperty("roles", out var rl) && rl.ValueKind == JsonValueKind.Object)
+                    foreach (var p in rl.EnumerateObject())
+                        roles[p.Name] = p.Value.GetString() ?? "";
+                if (ctx.TryGetProperty("relatedModIds", out var rids) && rids.ValueKind == JsonValueKind.Array)
+                    foreach (var idEl in rids.EnumerateArray())
+                    {
+                        var id = idEl.GetString();
+                        if (string.IsNullOrWhiteSpace(id)) continue;
+                        sig.Related.Add((id!, roles.TryGetValue(id!, out var role) && role.Length > 0 ? role : "context"));
+                    }
+            }
+            foreach (var fl in details.Split('\n'))
+            {
+                if (sig.Frames.Count >= 25) break;
+                var ft = fl.Trim();
+                if (!ft.StartsWith("at ", StringComparison.Ordinal)) continue;
+                var f = ParseFrame(ft);
+                if (f != null) sig.Frames.Add(f);
+            }
+            return sig;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsErrorHead(string t)
+    {
+        if (t.Length == 0) return false;
+        if (t.StartsWith("at ", StringComparison.Ordinal)) return false;
+        if (t.Contains("Exception", StringComparison.Ordinal) && t.Contains(':')) return true;
+        return t.StartsWith("Error in ", StringComparison.Ordinal)
+            || t.StartsWith("[ERROR]", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("Error: ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string CleanHead(string t)
+    {
+        var s = t;
+        // RimDoctor / 自建日志的时间与级别前缀
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^\d{1,2}:\d{2}:\d{2}\s+\[[IWED]\]\s+\S*\s*", "");
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"^\[(ERROR|Error|WARN|Warning)\]\s*", "");
+        return s.Length <= 160 ? s : s.Substring(0, 160);
+    }
+
+    private static Frame? ParseFrame(string t)
+    {
+        var rest = t.Substring(3).Trim();
+        var paren = rest.IndexOf('(');
+        if (paren > 0) rest = rest.Substring(0, paren);
+        // Unity 的老格式是「类型:方法」，Mono / il2cpp 新格式是「类型.方法」，两种都要认
+        var sep = rest.LastIndexOf(':');
+        if (sep <= 0) sep = rest.LastIndexOf('.');
+        if (sep <= 0) return null;
+        var type = StripGeneric(rest.Substring(0, sep).Trim());
+        var method = StripGeneric(rest.Substring(sep + 1).Trim());
+        if (type.Length == 0 || method.Length == 0) return null;
+        return new Frame { Type = type, Method = method };
+    }
+
+    private static string StripGeneric(string s)
+    {
+        var lt = s.IndexOf('<');
+        if (lt > 0) s = s.Substring(0, lt);
+        var tick = s.IndexOf('`');
+        if (tick > 0) s = s.Substring(0, tick);
+        return s.Trim();
+    }
+
+    private static string? ResolveSuspectLog(string root, string version, string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path)) return File.Exists(path) ? Path.GetFullPath(path) : null;
+
+        var saveData = Path.Combine(root, version + "-SaveData");
+        var candidates = new List<string>();
+        var player = Path.Combine(saveData, "Player.log");
+        if (File.Exists(player)) candidates.Add(player);
+        foreach (var name in new[] { "ArchoMonitor.log", "ArchoMonitor-prev.log" })
+        {
+            var p = Path.Combine(saveData, name);
+            if (File.Exists(p)) candidates.Add(p);
+        }
+        var rdDir = Path.Combine(saveData, "RimDoctor", "Logs");
+        if (Directory.Exists(rdDir))
+        {
+            var rd = Directory.EnumerateFiles(rdDir, "*.log")
+                .Select(p => new FileInfo(p)).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if (rd != null) candidates.Add(rd.FullName);
+        }
+        var unity = Path.GetFullPath(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "..", "LocalLow", "Ludeon Studios", "RimWorld by Ludeon Studios", "Player.log"));
+        if (File.Exists(unity)) candidates.Add(unity);
+
+        return candidates.OrderByDescending(p => new FileInfo(p).LastWriteTimeUtc).FirstOrDefault();
+    }
+
     private static (object Section, string? Next, int MissingCount)? CheckLatestSave(string r, string version, LoadoutCatalog cat)
     {
         var savePath = LatestSave(r, version);
