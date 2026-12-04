@@ -57,6 +57,30 @@ Copy `config/mcp.example.json`, edit the paths and `RIMWORLD_ROOT`, and paste it
 
 On Windows, prefer `dotnet xxx.dll` over the `.exe`: an exe pinned to an older runtime stops working after a .NET upgrade, a dll does not.
 
+### HTTP mode: clients that only let you paste a URL
+
+stdio assumes the client can spawn a process and own its stdin/stdout. Some clients don't — they show a dialog with a name, a transport type and a URL (Doubao's custom connectors work this way). The same binaries handle that too:
+
+```powershell
+pwsh -File serve-http.ps1            # starts all three, waits until /health answers
+pwsh -File serve-http.ps1 -Action status
+pwsh -File serve-http.ps1 -Action stop
+```
+
+| service | endpoint |
+| --- | --- |
+| rimworld-build | `http://127.0.0.1:8811/mcp` |
+| rimworld-loadout | `http://127.0.0.1:8812/mcp` |
+| rimworld-log | `http://127.0.0.1:8813/mcp` |
+
+Fill in the dialog with transport **HTTP**, the URL above, and no custom headers. Points worth knowing before you do:
+
+- It is the same tool set, not a reduced one: `tools/list` over HTTP returns the same 23 / 25 / 6 tools stdio does.
+- `/health` answers `ok <server> <version>` — paste it into a browser to confirm the port is the server you think it is, without a full handshake.
+- Only `127.0.0.1` is bound, and there is no token. That is the security model, not an oversight — see [Security](security.md).
+- A source build is framework-dependent `net10.0`, so `serve-http.ps1` sets `DOTNET_ROOT` to the SDK that carries the ASP.NET Core 10 runtime. A `dist` build is self-contained and needs nothing.
+- The platforms differ per client, not per tool: one client cannot see a tool another client added to `ModsConfig.xml` mid-session — restart the server (`-Action restart`) after changing config.
+
 ## 4. Self-check
 
 Call the `config` tool on `rimworld-build`. Output looks like:

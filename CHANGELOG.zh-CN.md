@@ -22,6 +22,14 @@
 
 ## [Unreleased]
 
+### 新增 — 同一份 exe 也能当 HTTP 服务，给只肯填 URL 的客户端用
+
+stdio 要求客户端自己拉进程、接管标准输入输出。不是每个客户端都肯：豆包的自定義聯接器只有一个名字、一个传输类型、一个 URL 和一个 Headers 框，别的一概没有。三个服务现在都认 `--http <端口>`，在 `http://127.0.0.1:<端口>/mcp` 上以 Streamable HTTP 提供同一套工具。实测（真的走 HTTP）：`initialize` 返回 `serverInfo.title`，`tools/list` 拿到的仍是 stdio 那 23 / 25 / 6 个工具，`config` 回 `ok: true` 且内容一致。
+
+`serve-http.ps1` 负责三件的启停与状态（`-Action status` 逐个问 `/health`），返回值之前先等端口真的有应答，并且自动挑较新的那份 exe——自包含的 `dist` 或源码的 `bin\Release`——所以改了代码不会悄悄还在跑旧服务。
+
+只绑回环，没有 token。这个 socket 后面的工具能编译、能往 `Mods\` 装 DLL、能改 `ModsConfig.xml`，边界是这台机器，不是某个 header。stdio 一字未动，仍是默认；`--http` 是唯一新增的开关。
+
 ### 新增 — 开发循环合成一次调用，Def / Comp / 补丁骨架都能生成
 
 诊断那半边有五个工具；写模组这半边只有一个 `scaffold_mod`，改一次代码还要手点三步。现在补上四个：

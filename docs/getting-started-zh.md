@@ -58,6 +58,30 @@ dotnet build -c Release src/RimworldBuildMCP
 
 Windows 上建议用 `dotnet xxx.dll` 而不是 exe，升级 .NET 后不会因为 exe 绑定旧运行时失效。
 
+### HTTP 模式：只让你粘一个 URL 的客户端
+
+stdio 的前提是客户端能自己拉进程、接管它的标准输入输出。有些客户端做不到——它给你一个对话框，只问名字、传输类型和 URL（豆包的自定義聯接器就是这样）。同一份 exe 也答得了：
+
+```powershell
+pwsh -File serve-http.ps1            # 三个一起起，等到 /health 有应答才返回
+pwsh -File serve-http.ps1 -Action status
+pwsh -File serve-http.ps1 -Action stop
+```
+
+| 服务 | 端点 |
+| --- | --- |
+| rimworld-build | `http://127.0.0.1:8811/mcp` |
+| rimworld-loadout | `http://127.0.0.1:8812/mcp` |
+| rimworld-log | `http://127.0.0.1:8813/mcp` |
+
+对话框里传输类型选 **HTTP**，URL 填上面对应那条，自定义 Headers 留空。填之前值得知道的几点：
+
+- 是同一套工具，不是阉割版：HTTP 上跑 `tools/list`，返回的工具数和 stdio 一样（23 / 25 / 6）。
+- `/health` 会回 `ok <服务名> <版本>`——想确认某个端口上到底是哪个服务，浏览器粘一下就够，不用跑完整握手。
+- 只绑 `127.0.0.1`，也没有 token。这是安全模型，不是漏做，见[安全](security-zh.md)。
+- 源码构建是 framework-dependent 的 `net10.0`，所以 `serve-http.ps1` 会把 `DOTNET_ROOT` 指到带 ASP.NET Core 10 运行时的 SDK；`dist` 里的自包含版什么都不用配。
+- 「平台」是按客户端算的，不是按工具：一个客户端改过 `ModsConfig.xml` 后，另一个客户端在同一会话里看不到新模组——改完配置记得 `-Action restart`。
+
 ## 4. 自检
 
 调用 `rimworld-build` 的 `config` 工具。输出长这样：

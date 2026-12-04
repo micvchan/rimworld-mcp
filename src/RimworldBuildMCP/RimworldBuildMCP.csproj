@@ -10,6 +10,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <!-- HTTP 传输（WithHttpTransport / MapMcp）在单独的 AspNetCore 包里，2.4.0 与主包同版本 -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\HttpHost.cs" Link="HttpHost.cs" />
   </ItemGroup>
 </Project>

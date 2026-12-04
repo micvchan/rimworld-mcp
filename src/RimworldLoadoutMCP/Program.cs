@@ -61,7 +61,25 @@ public static class Program
 
     public static async Task Main(string[] args)
     {
-        var builder = Host.CreateApplicationBuilder(args);
+        // --http <port>：起 Streamable HTTP（只绑 127.0.0.1）给只认 URL 的客户端；否则照旧走 stdio
+        if (RimworldMcp.Hosting.HttpHost.TryGetPort(args, 8812, out var httpPort, out var stdioArgs))
+        {
+            try { Console.Error.WriteLine($"[rimworld-loadout] 工作根目录: {RimWorldPaths.Root}"); }
+            catch (Exception ex) { Console.Error.WriteLine($"[rimworld-loadout] 路径未就绪: {ex.Message}"); }
+
+            await RimworldMcp.Hosting.HttpHost.RunAsync(
+                httpPort,
+                name: "RimworldLoadoutServer",
+                version: "1.0.0",
+                title: "RimWorld Loadout Server",
+                instructions: ServerInstructions,
+                // 不用 WithToolsFromAssembly：先把 _State\mcp-interop.json 里让位给别人的工具摘掉，
+                // 被屏蔽的工具不会出现在 tools/list 里，agent 不会看到两套口径。
+                configureTools: mcp => mcp.WithTools(McpInterop.VisibleTools(typeof(LoadoutTools).Assembly)));
+            return;
+        }
+
+        var builder = Host.CreateApplicationBuilder(stdioArgs);
 
         // stdio 传输下 stdout 只能有 JSON-RPC：Console 提供程序会把「低于阈值」的日志写到 stdout，
         // 所以阈值必须给到 Trace（全都进 stderr），否则 info 级的传输日志会把协议流冲坏（SDK 2.4 实测）。

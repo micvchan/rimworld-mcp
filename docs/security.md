@@ -58,6 +58,14 @@ It returns `verdict: clean | review | suspicious`. `clean` means nothing matched
 
 Comment lines are skipped, so `# curl is not used here` does not trip a rule. Files over 2 MB are fingerprinted but not scanned line by line.
 
+## HTTP mode is loopback-only
+
+The servers speak stdio by default. `serve-http.ps1` starts the same binaries with `--http <port>`, which adds a Streamable HTTP endpoint at `http://127.0.0.1:<port>/mcp` for clients that can only take a URL. Three things keep that from turning into a hole:
+
+- **Loopback only.** The listener is bound to `127.0.0.1`, never `0.0.0.0`. Nothing on the LAN, and nothing through a forwarded port, can reach it.
+- **No authentication, deliberately.** There is no token to leak, because the boundary is the socket: only processes on this machine can connect. Changing the bind address to make it reachable from another machine would hand `install_dll`, `build_mod` and `set_interop` — a write path into `Mods\` and `ModsConfig.xml` — to anyone on that network. If you genuinely need remote access, tunnel it (`ssh -L 8811:127.0.0.1:8811 ...`) rather than rebinding.
+- **Same gates as stdio.** The HTTP endpoint runs the identical tool set through the same `McpInterop.VisibleTools` filter, the same backup-before-overwrite behaviour, and the same `confirm` flags on anything that writes or launches.
+
 ## What this is not
 
 It is not an antivirus, and it does not claim to recognise malware. A `clean` grade means "no known-shape pattern matched", which is very different from "safe". What it does give you is identity: the sha256 of the script, so the next time you see it you know it is the same file; and a short list of the lines that would let a script do anything at all, so reading them is a two-minute job instead of a two-thousand-line one.

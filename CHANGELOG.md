@@ -20,6 +20,14 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — the same exe can also be an HTTP server, for clients that only take a URL
+
+stdio asks the client to spawn a process and own its stdin/stdout. Not every client will: Doubao's custom-connector dialog is a name, a transport type, a URL and a headers box, and nothing else. All three binaries now accept `--http <port>` and serve Streamable HTTP at `http://127.0.0.1:<port>/mcp` over the same tool set. Measured over the wire: `initialize` returns `serverInfo.title`, `tools/list` returns the same 23 / 25 / 6 tools as stdio, and a `config` call comes back with `ok: true` and the same payload.
+
+`serve-http.ps1` starts, stops and reports all three (`-Action status` asks each `/health`), blocks until the port actually answers, and picks whichever binary is newer — the self-contained `dist` build or the source `bin\Release` one — so editing code cannot silently keep an old server running.
+
+Bound to loopback only, no token. The tools behind that socket compile code, install a DLL into `Mods\` and rewrite `ModsConfig.xml`; the boundary is the machine, not a header. stdio is unchanged and remains the default; `--http` is the only new switch.
+
 ### Added — the dev loop is one call, and Def / Comp / patch skeletons can be generated
 
 Diagnosis had five tools; writing a mod had `scaffold_mod` and then a three-call choreography after every edit. Four tools now cover the writing half:
