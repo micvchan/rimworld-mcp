@@ -65,6 +65,7 @@ The servers speak stdio by default. `serve-http.ps1` starts the same binaries wi
 - **Loopback only.** The listener is bound to `127.0.0.1`, never `0.0.0.0`. Nothing on the LAN, and nothing through a forwarded port, can reach it.
 - **No authentication, deliberately.** There is no token to leak, because the boundary is the socket: only processes on this machine can connect. Changing the bind address to make it reachable from another machine would hand `install_dll`, `build_mod` and `set_interop` — a write path into `Mods\` and `ModsConfig.xml` — to anyone on that network. If you genuinely need remote access, tunnel it (`ssh -L 8811:127.0.0.1:8811 ...`) rather than rebinding.
 - **Same gates as stdio.** The HTTP endpoint runs the identical tool set through the same `McpInterop.VisibleTools` filter, the same backup-before-overwrite behaviour, and the same `confirm` flags on anything that writes or launches.
+- **Bridged means upstream power.** `RimworldStdioBridge` adds no checks of its own: the tools on `:8814` are RimArcho's, and they edit loadouts and launch the game. Treat that port as being as sensitive as the binary it fronts, and expect the work to be done by Archo's rules, not ours.
 
 ## What this is not
 

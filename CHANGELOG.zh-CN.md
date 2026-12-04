@@ -22,6 +22,12 @@
 
 ## [Unreleased]
 
+### 新增 — stdio→HTTP 桥，让 RimArcho 和另外三个并排站
+
+RimArcho 只有一种传输：`archo mcp`，stdio。只认 URL 的客户端用不了；另起一个 MCP 服务去包它，又等于把 Archo 已经声明过的工具重写一遍。`RimworldStdioBridge` 的做法相反：把下游二进制拉成子进程，以 MCP 客户端身份连上，把 `tools/list` 每条原样镜像到本机——名字、描述、`inputSchema` 都不动，参数和结果逐字转发。对 `archo.exe mcp`（1.1.7）实测：`:8814` 上列出 30 个工具，`guide` 通过桥返回了它那 1476 字符的主题索引。
+
+下游报错会被包成工具结果（`isError: true`）返回，而不是让 HTTP 500——客户端看到的应该是「这个工具失败了，原因是…」，而不是传输断了。要 Archo 那 49 个工具也就一个开关：在 `serve-http.ps1` 的 `archo` 条目 `Extra` 里补 `--tools all`。
+
 ### 新增 — 同一份 exe 也能当 HTTP 服务，给只肯填 URL 的客户端用
 
 stdio 要求客户端自己拉进程、接管标准输入输出。不是每个客户端都肯：豆包的自定義聯接器只有一个名字、一个传输类型、一个 URL 和一个 Headers 框，别的一概没有。三个服务现在都认 `--http <端口>`，在 `http://127.0.0.1:<端口>/mcp` 上以 Streamable HTTP 提供同一套工具。实测（真的走 HTTP）：`initialize` 返回 `serverInfo.title`，`tools/list` 拿到的仍是 stdio 那 23 / 25 / 6 个工具，`config` 回 `ok: true` 且内容一致。

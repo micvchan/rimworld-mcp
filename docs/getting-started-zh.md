@@ -73,6 +73,9 @@ pwsh -File serve-http.ps1 -Action stop
 | rimworld-build | `http://127.0.0.1:8811/mcp` |
 | rimworld-loadout | `http://127.0.0.1:8812/mcp` |
 | rimworld-log | `http://127.0.0.1:8813/mcp` |
+| rimarcho | `http://127.0.0.1:8814/mcp` |
+
+最后一行是 RimArcho：它只有 stdio（`archo mcp`），所以走 `RimworldStdioBridge`——把 `archo mcp` 拉成子进程，原样镜像它的 `tools/list`（核心 30 个工具），调用逐条转发。安装位置不同就用 `-ArchoDir` 指过去；想要它那 49 个工具（加上整合包、订阅、贴图、内存这些玩家管理工具），在那行 `Extra` 里补 `--tools all`。中间不改写任何东西——某个工具的描述或 schema 有问题，那是 Archo 的问题，不是桥的。
 
 对话框里传输类型选 **HTTP**，URL 填上面对应那条，自定义 Headers 留空。填之前值得知道的几点：
 

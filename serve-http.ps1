@@ -34,7 +34,9 @@ param(
     [string]$Action = 'start',
     [ValidateSet('build', 'loadout', 'log', '')]
     [string]$Service = '',
-    [string]$Root = ''
+    [string]$Root = '',
+    # RimArcho 的位置（只有它走桥接，argos 里写死会不好搬家）
+    [string]$ArchoDir = 'E:\RimWorld\Tools\RimArcho'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +51,13 @@ $services = [ordered]@{
     build   = @{ Port = 8811; Project = 'RimworldBuildMCP';  Exe = 'RimworldBuildServer.exe' }
     loadout = @{ Port = 8812; Project = 'RimworldLoadoutMCP'; Exe = 'RimworldLoadoutServer.exe' }
     log     = @{ Port = 8813; Project = 'RimworldLogMCP';     Exe = 'RimworldLogServer.exe' }
+    # RimArcho 只有 stdio（archo mcp），用通用桥把它摆到 HTTP 上；桥接层原样镜像它的 30 个核心工具
+    archo   = @{
+        Port    = 8814
+        Project = 'RimworldStdioBridge'
+        Exe     = 'RimworldStdioBridge.exe'
+        Extra   = @('--name', 'rimarcho', '--', (Join-Path $ArchoDir 'archo.exe'), 'mcp')
+    }
 }
 if ($Service) { $services = [ordered]@{ $Service = $services[$Service] } }
 
@@ -119,8 +128,16 @@ switch ($Action) {
 
             $exe = Resolve-Exe $svc.Project $svc.Exe
             if (-not (Test-Path $exe)) { "找不到 $exe —— 先 dotnet build -c Release src\$($svc.Project)" ; continue }
+            # 桥接类服务下游还有自己的 exe；下游不存在就别起，否则起一个连不上的空壳
+            if ($svc.ContainsKey('Extra')) {
+                $down = $svc.Extra[($svc.Extra.IndexOf('--') + 1)]
+                if (-not (Test-Path $down)) { "跳过 $name：找不到下游 $down" ; continue }
+                $svcArgs = @('--http', $port) + $svc.Extra
+            } else {
+                $svcArgs = @('--http', $port)
+            }
 
-            $p = Start-Process -FilePath $exe -ArgumentList '--http', $port `
+            $p = Start-Process -FilePath $exe -ArgumentList $svcArgs `
                 -WorkingDirectory (Split-Path $exe) `
                 -RedirectStandardOutput (Join-Path $stateDir "$name.out.log") `
                 -RedirectStandardError (Join-Path $stateDir "$name.err.log") `

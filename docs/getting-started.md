@@ -72,6 +72,9 @@ pwsh -File serve-http.ps1 -Action stop
 | rimworld-build | `http://127.0.0.1:8811/mcp` |
 | rimworld-loadout | `http://127.0.0.1:8812/mcp` |
 | rimworld-log | `http://127.0.0.1:8813/mcp` |
+| rimarcho | `http://127.0.0.1:8814/mcp` |
+
+RimArcho only speaks stdio (`archo mcp`), so that last row goes through `RimworldStdioBridge`: it starts `archo mcp` as a child, mirrors its `tools/list` verbatim (30 core tools), and forwards every call. `-ArchoDir` points the script at a different install; to get Archo's 49 tools instead of 30, add `--tools all` to that entry's `Extra` in the script. Nothing is rewritten in between — if a tool's description or schema is wrong, it is wrong in Archo, not here.
 
 Fill in the dialog with transport **HTTP**, the URL above, and no custom headers. Points worth knowing before you do:
 

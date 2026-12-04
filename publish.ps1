@@ -45,6 +45,7 @@ $projects = @(
     @{ Key = 'loadout'; Name = 'RimworldLoadoutServer'; Path = 'src/RimworldLoadoutMCP/RimworldLoadoutServer.csproj'; Role = '模组/排序/存档' }
     @{ Key = 'log';     Name = 'RimworldLogServer';     Path = 'src/RimworldLogMCP/RimworldLogServer.csproj';         Role = '日志' }
     @{ Key = 'build';   Name = 'RimworldBuildServer';   Path = 'src/RimworldBuildMCP/RimworldBuildMCP.csproj';       Role = '构建/扫描' }
+    @{ Key = 'bridge';  Name = 'RimworldStdioBridge';   Path = 'src/RimworldStdioBridge/RimworldStdioBridge.csproj'; Role = 'stdio→HTTP 桥接' }
 )
 if ($Only) { $projects = $projects | Where-Object { $Only -contains $_.Key -or $Only -contains $_.Name } }
 if (-not $projects) { throw "没有匹配的工程：-Only $($Only -join ',')" }

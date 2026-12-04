@@ -64,8 +64,11 @@ public static class HttpHost
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = Array.Empty<string>(),
-            ApplicationName = name
+            // 用入口程序集名，不是服务名：ASP.NET 会按 ApplicationName 去加载同名「hosting startup」程序集，
+            // 传服务名（如 rimarcho）就会在日志里刷一条 crit "Startup assembly ... failed to execute"
+            ApplicationName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? name
         });
+        builder.WebHost.UseSetting(WebHostDefaults.PreventHostingStartupKey, "true");
 
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);

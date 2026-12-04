@@ -20,6 +20,12 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — a stdio→HTTP bridge, so RimArcho can sit beside the other three
+
+RimArcho ships one transport: `archo mcp`, stdio. A URL-only client cannot use that, and forking a second MCP server to wrap it would have meant re-declaring tools that Archo already declares. `RimworldStdioBridge` instead starts the downstream binary as a child, connects as an MCP client, and mirrors each `tools/list` entry verbatim — same name, description and `inputSchema` — forwarding arguments and results unchanged. Measured against `archo.exe mcp` (1.1.7): 30 tools listed on `:8814`, `guide` returning its 1,476-character topic index through the bridge.
+
+A downstream failure is returned as a tool result (`isError: true`) rather than a 500, so the client sees "this tool failed, because…" instead of a broken transport. Archo's own 49-tool mode is one flag away: add `--tools all` to the `archo` entry's `Extra` in `serve-http.ps1`.
+
 ### Added — the same exe can also be an HTTP server, for clients that only take a URL
 
 stdio asks the client to spawn a process and own its stdin/stdout. Not every client will: Doubao's custom-connector dialog is a name, a transport type, a URL and a headers box, and nothing else. All three binaries now accept `--http <port>` and serve Streamable HTTP at `http://127.0.0.1:<port>/mcp` over the same tool set. Measured over the wire: `initialize` returns `serverInfo.title`, `tools/list` returns the same 23 / 25 / 6 tools as stdio, and a `config` call comes back with `ok: true` and the same payload.
