@@ -170,3 +170,27 @@ log_watch  { "version": "1.7", "offset": 0 }
 ```
 
 给还在写的日志用。按字节偏移读，所以重复调用只返回新增的部分，而不是整份文件再来一遍。
+
+---
+
+## 「我想写模组，不只是看日志」
+
+```text
+scaffold_mod { "name": "My Tweaks", "versions": "1.7" }
+```
+
+然后一件一件生成，每一件都落在游戏那个版本真正会读的目录里：
+
+```text
+new_def   { "projectPath": "<模组>", "defType": "ThingDef", "defName": "MyIngot" }
+new_comp  { "projectPath": "<模组>", "className": "CompMyThing" }
+new_patch { "projectPath": "<模组>", "targetType": "Verse.Pawn", "method": "Tick", "kind": "postfix" }
+```
+
+`new_patch` 用**字符串**指定目标，所以只为了写个骨架不必先去引用对方的程序集。生成完它会编译并跑 `api_check`，拿版本索引核对目标：`Verse.Pawn.TickNope` 在同一次调用里就报 `harmony_missing_member`，而不是等进游戏才在日志里出现「undefined method」。
+
+```text
+dev_cycle { "projectPath": "<模组>", "confirm": true }
+```
+
+编译 → 装进该版本的 `Assemblies`（旧 DLL 自动备份）→ 每一阶段给一条结论。加 `"launch": true` 就顺带跑一次冒烟。不传 `confirm` 只打印计划；编译失败会停在编译，不会把在跑的游戏写出半份 DLL。

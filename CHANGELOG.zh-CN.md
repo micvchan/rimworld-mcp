@@ -22,6 +22,17 @@
 
 ## [Unreleased]
 
+### 新增 — 开发循环合成一次调用，Def / Comp / 补丁骨架都能生成
+
+诊断那半边有五个工具；写模组这半边只有一个 `scaffold_mod`，改一次代码还要手点三步。现在补上四个：
+
+- **`dev_cycle`** —— `build_mod` → `install_dll` →（可选）`smoke_test` 一次跑完，每一阶段给一条结论。不传 `confirm` 只回计划；编译失败在任何文件被碰之前就返回，所以正在跑的游戏不会拿到半份 DLL。拿临时工程实测：编译 398 ms、`install.missing: 0`，有旧 DLL 时自动备份。
+- **`new_def`** —— ThingDef / HediffDef / RecipeDef / ThoughtDef / TraitDef / IncidentDef 写到该版本的 `Defs/` 下，同时生成 `Languages/English/DefInjected/<DefType>/` 条目，显示名一开始就能翻。还会回一条该 ThingDef 期望的贴图路径：缺 PNG 是加载期报错，不是编译期。
+- **`new_comp`** —— `CompXxx : ThingComp` 加 `CompProperties_Xxx`，另写一份 `Docs/<Comp>.md` 放可直接粘进 ThingDef 的 `<comps>` 片段，并顺带编译 + API 检查。
+- **`new_patch`** —— prefix / postfix / transpiler 用**字符串**目标生成，为了写个骨架不必先引用对方程序集。生成完会编译并跑与 `api_check` 同一套目标解析：`Verse.Pawn.TickNope` 在同一次调用里就报 `harmony_missing_member`，不用等运行时才出「undefined method」。
+
+四个工具都拒绝往不存在的模组目录里写，已存在的文件不加 `overwrite` 就跳过。cookbook 中英各补了一节对应做法。
+
 ### 修复 — 模组自己打标签时，归属不会再丢
 
 - 模组自己写的那行 `[TeamBuilders] PatchAll warning: …` 没有时间戳，`StripLogPrefix` 会先吃掉行首那一个 `[Tag]`，等 Harmony 解析器拿到时标签已经没了，整组归属变成空（1.6 那份日志就是这样）。现在先从原始行取标签、取最里面那个；只有完全没有标签时才退回栈帧。

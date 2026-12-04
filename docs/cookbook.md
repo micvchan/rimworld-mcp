@@ -170,3 +170,27 @@ log_watch  { "version": "1.7", "offset": 0 }
 ```
 
 For a log still being written. Reads by byte offset, so repeat calls return only what is new instead of the whole file again.
+
+---
+
+## "I want to write a mod, not only read logs"
+
+```text
+scaffold_mod { "name": "My Tweaks", "versions": "1.7" }
+```
+
+Then generate one piece at a time; each lands in the folder layout RimWorld actually loads for that version:
+
+```text
+new_def   { "projectPath": "<mod>", "defType": "ThingDef", "defName": "MyIngot" }
+new_comp  { "projectPath": "<mod>", "className": "CompMyThing" }
+new_patch { "projectPath": "<mod>", "targetType": "Verse.Pawn", "method": "Tick", "kind": "postfix" }
+```
+
+`new_patch` targets by **string**, so the other assembly never has to be referenced just to write the skeleton. It then compiles and runs `api_check`, which resolves the target against the version index: `Verse.Pawn.TickNope` comes back as `harmony_missing_member` in the same call, instead of surfacing as "undefined method" only once the game is running.
+
+```text
+dev_cycle { "projectPath": "<mod>", "confirm": true }
+```
+
+Compiles, installs into that version's `Assemblies` with the old DLL backed up, and reports one verdict per stage. Add `"launch": true` to finish with a smoke run. Drop `confirm` and it only prints the plan — and a compile error stops before anything is written, so a running game never gets a half-copied DLL.

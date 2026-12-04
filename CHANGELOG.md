@@ -20,6 +20,17 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Added — the dev loop is one call, and Def / Comp / patch skeletons can be generated
+
+Diagnosis had five tools; writing a mod had `scaffold_mod` and then a three-call choreography after every edit. Four tools now cover the writing half:
+
+- **`dev_cycle`** — `build_mod` → `install_dll` → optional `smoke_test` in a single call, one verdict per stage. Without `confirm` it only returns the plan; a compile failure returns before any file is touched, so the DLL of a running instance is never half-written. On a scratch mod: 398 ms compile, `install.missing: 0`, old DLL backed up when one existed.
+- **`new_def`** — ThingDef / HediffDef / RecipeDef / ThoughtDef / TraitDef / IncidentDef into that version's `Defs/`, with a `Languages/English/DefInjected/<DefType>/` entry so the label is translatable from the start. It also returns the exact texture path a ThingDef expects: a missing PNG fails at load, not at compile.
+- **`new_comp`** — `CompXxx : ThingComp` plus `CompProperties_Xxx`, a `Docs/<Comp>.md` holding the `<comps>` snippet to paste into a ThingDef, and a compile + API check.
+- **`new_patch`** — prefix / postfix / transpiler generated against a **string** target, so the other assembly never has to be referenced just to write the skeleton. It then builds and runs the same target resolution `api_check` uses: `Verse.Pawn.TickNope` comes back as `harmony_missing_member` in that same call instead of an "undefined method" at runtime.
+
+All four refuse a mod directory that does not exist and skip existing files unless `overwrite` is set. The cookbook gained a matching recipe in both languages.
+
 ### Fixed — the owner no longer goes missing when a mod prints its own tag
 
 - Mods that write `[TeamBuilders] PatchAll warning: …` with no timestamp lost that tag: `StripLogPrefix` eats one leading `[Tag]` before the Harmony parser sees the line, so the group came out with an empty owner (the 1.6 sample did exactly this). The tag is now read off the raw line first, innermost wins, and the stack-frame fallback only runs when there is no tag at all.
