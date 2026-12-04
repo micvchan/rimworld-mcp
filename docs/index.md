@@ -20,6 +20,7 @@ Built for a concrete situation: several hundred mods, RimWorld 1.6 and 1.7 insta
 | **[Troubleshooting](troubleshooting.md)** | it cannot find my install, nothing is attributed, the save broke |
 | **[Cookbook](cookbook.md)** | real tasks, the exact calls, what the output means |
 | **[Compatibility layer](compatibility-layer.md)** | how 1.6 mods run on 1.7 and old saves keep loading |
+| **[1.6 → 1.7 upgrade runbook](upgrade-runbook.md)** | the actual order: dual installs, risk grading, port copies, save upgrade, smoke acceptance, author review |
 | **[Compatible mods](compat-mods.md)** | by category: save encoding, patch frameworks, preloaders — and which tool handles each |
 | **[External tools](external-tools.md)** | RimArcho, the workshop, decompilers — who overwrites whose files, in what order |
 | **[Pairing with RimworldDataServer](rimworlddataserver.md)** | what the data side owns, what this side owns, and the handoff between them |

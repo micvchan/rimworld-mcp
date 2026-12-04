@@ -1,9 +1,9 @@
-# 把工作副本里的三个工程同步进仓库 src\ ，排除构建产物与本地缓存。
-# 用法：.\sync.ps1            （默认源目录 E:\RimWorld\Tools）
+﻿# 把工作副本里的三个工程同步进仓库 src\ ，排除构建产物与本地缓存。
+# 用法：.\sync.ps1            （默认源目录 E:\RimWorldDev\Tools）
 #       .\sync.ps1 -ToolsRoot D:\path\to\Tools
 
 param(
-    [string]$ToolsRoot = "E:\RimWorld\Tools"
+    [string]$ToolsRoot = "E:\RimWorldDev\Tools"
 )
 
 $repoRoot = $PSScriptRoot

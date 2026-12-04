@@ -1,4 +1,4 @@
----
+﻿---
 layout: default
 title: Issue 处理规范
 ---
@@ -82,10 +82,10 @@ title: Issue 处理规范
 ## 操作命令
 
 ```powershell
-cd E:\RimWorld\Tools\rimworld-mcp
+cd E:\RimWorldDev\Tools\rimworld-mcp
 .\sync-issues.ps1                                  # 拉到本地 + 更新台账
 .\sync-issues.ps1 -Reply 12 -BodyFile .\reply.md -AiDrafted
 .\sync-issues.ps1 -Close 12 -Body "已在 v0.4.0 修复" -AiDrafted
 ```
 
-改代码在 `E:\RimWorld\Tools\<proj>` 一侧，`sync.ps1` 会把它同步进仓库；改仓库侧会被覆盖。
+改代码在 `E:\RimWorldDev\Tools\<proj>` 一侧，`sync.ps1` 会把它同步进仓库；改仓库侧会被覆盖。

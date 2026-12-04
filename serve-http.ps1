@@ -36,7 +36,7 @@ param(
     [string]$Service = '',
     [string]$Root = '',
     # RimArcho 的位置（只有它走桥接，argos 里写死会不好搬家）
-    [string]$ArchoDir = 'E:\RimWorld\Tools\RimArcho'
+    [string]$ArchoDir = 'E:\RimWorldDev\Tools\RimArcho'
 )
 
 $ErrorActionPreference = 'Stop'

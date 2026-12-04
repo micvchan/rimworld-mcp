@@ -1,4 +1,4 @@
----
+﻿---
 layout: default
 title: Troubleshooting
 ---
@@ -71,7 +71,7 @@ One path substring per line, case-insensitive, merged into every `scan_mod` call
 Our artifacts are locally built .NET DLLs and PowerShell scripts with no code signature, so some AV products (Kaspersky included) may block or quarantine them. To let the tool run, add the following **our-own-artifact** locations to the AV's trust / exclusion list:
 
 - Build output: the DLL / exe under the repo `src\<server>\bin\`
-- Tool scripts: the `.ps1` files under `E:\RimWorld\Tools\`
+- Tool scripts: the `.ps1` files under `E:\RimWorldDev\Tools\`
 - State directory: `<RIMWORLD_ROOT>\_State\` (scan ledger, fingerprints, cache)
 
 Notes:

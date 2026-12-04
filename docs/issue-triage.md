@@ -1,4 +1,4 @@
----
+﻿---
 layout: default
 title: How we answer issues
 ---
@@ -69,10 +69,10 @@ The important rule on this page.
 ## Commands
 
 ```powershell
-cd E:\RimWorld\Tools\rimworld-mcp
+cd E:\RimWorldDev\Tools\rimworld-mcp
 .\sync-issues.ps1
 .\sync-issues.ps1 -Reply 12 -BodyFile .\reply.md -AiDrafted
 .\sync-issues.ps1 -Close 12 -Body "Fixed in v0.4.0" -AiDrafted
 ```
 
-Edit code on the `E:\RimWorld\Tools\<proj>` side; `sync.ps1` copies it into the repo. Editing the repo side gets overwritten.
+Edit code on the `E:\RimWorldDev\Tools\<proj>` side; `sync.ps1` copies it into the repo. Editing the repo side gets overwritten.

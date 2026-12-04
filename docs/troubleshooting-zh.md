@@ -1,4 +1,4 @@
----
+﻿---
 layout: default
 title: 排障
 ---
@@ -71,7 +71,7 @@ Preloader\FastStartPreloader
 我们的工具产物是本地编译的 .NET DLL 和 PowerShell 脚本，没有数字签名，个别杀软（包括 Kaspersky）可能把它们拦下或隔离。要让工具自己跑起来，需要在杀软里把下面几类**我们自己的产物**加信任 / 排除：
 
 - 编译产物：仓库 `src\<server>\bin\` 下的 DLL / exe
-- 工具脚本：`E:\RimWorld\Tools\` 下的 `.ps1`
+- 工具脚本：`E:\RimWorldDev\Tools\` 下的 `.ps1`
 - 状态目录：`<RIMWORLD_ROOT>\_State\`（扫描台账、指纹、缓存）
 
 注意：
