@@ -80,6 +80,7 @@ Fill in the dialog with transport **HTTP**, the URL above, and no custom headers
 - Only `127.0.0.1` is bound, and there is no token. That is the security model, not an oversight — see [Security](security.md).
 - A source build is framework-dependent `net10.0`, so `serve-http.ps1` sets `DOTNET_ROOT` to the SDK that carries the ASP.NET Core 10 runtime. A `dist` build is self-contained and needs nothing.
 - The platforms differ per client, not per tool: one client cannot see a tool another client added to `ModsConfig.xml` mid-session — restart the server (`-Action restart`) after changing config.
+- Autostart is a Windows scheduled task named **`RimWorld MCP HTTP`** (trigger: at logon, runs the script above, hidden). `Start-ScheduledTask -TaskName 'RimWorld MCP HTTP'` starts it by hand; `Unregister-ScheduledTask -TaskName 'RimWorld MCP HTTP'` removes it. The script itself is PowerShell 5.1-compatible, so the task does not depend on a separately installed `pwsh`.
 
 ## 4. Self-check
 

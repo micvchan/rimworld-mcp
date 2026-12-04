@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     用 HTTP 方式跑三个 MCP 服务，给只认 URL、不肯拉子进程的客户端用（豆包「自定義聯接器」等）。
