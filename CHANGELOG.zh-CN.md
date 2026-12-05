@@ -22,7 +22,20 @@
 
 ## [Unreleased]
 
+### 修复 — `dev_cycle` 认工程，编译端也改成「没走成工程定义就拒编」
+
+0.7.0 把 `build_mod` 修对了，`dev_cycle` 没跟上：它没有 `projectFile` 参数，也不往 `Source\` 下钻找 csproj，传模组根目录就直接走目录直编，然后一声不响把产物装上——装进去的是 123,392 B、`asmName=MicvChanLoadout`、92 个类型、带 `Program` / `SelfTest` 的那份错产物，而正确的应该是 101,888 B / 85 个类型的 `Loadout.dll`。这是最坏的失败形态：编译没报错、体检也能过，只有进游戏才会错。
+
+- **`dev_cycle` 透传 `projectFile`**（`projectPath` 直接给 `.csproj` 也认），一条命令「编对 + 装对 + 体检」。`build` 节点扩到 `projectFile` / `assemblyName` / `sourceCount` / `buildWarnings` / `note`，编之前就能看出走的是工程定义还是目录直编。
+- **多工程又没指定 → 拒编，不猜**：`build_mod` 与 `dev_cycle` 遇到「目录下不止一个 csproj、也没给 `projectFile`」返回 `exitCode -4` / `method refused` / 警告 `refused-multiple-projects`，`note` 里写清为什么（共享源码被多工程 `Include` 时 CLI 的 `Main` 会一起进游戏程序集）和怎么改（把要编的那个 `.csproj` 传进去）。`dev_cycle` 在 build 阶段就停，什么都不装。只有一个 csproj 的模组行为不变。
+- **装完对一眼归属**：`dev_cycle` 的 `install` 节点带 `assemblyName` 与 `packageId`，文件名与元数据里的 `AssemblyName` 不一致时落 `assembly-name-mismatch` 警告。
+- `build_mod` 的 `refused` 也走单独 hint，不再和普通编译失败混在一句「先按 CS 错误改源码」里。
+
+实测（装载台，1.7）：`dev_cycle` 不传 `projectFile` → `method: refused`、`refused-multiple-projects`、没装；传 `Loadout.csproj` → 18 个源文件、`assemblyName: Loadout`、101,888 B 装上、`packageId: micvchan.loadout`、无 mismatch、`checkMod` 全绿。`extraRefs` 给一个不存在的路径 → `missing-refs` 警告，编译照过。无 csproj 的老工程（`DevProbePatch`）仍走目录直编，1 个源文件、241 引用。
+
 ## [0.7.0] — 2026-12-05
+
+> **Archive note**：本版「目录下有多个 csproj 又没指定 → `multiple-projects` 警告并退回目录直编」这条已被 0.7.1 取代：现在直接拒编（`exitCode -4` / `method refused`）。退回直编的产物能加载、能过体检，却把 CLI 的 `Main` 带进了游戏程序集，属于静默出错，不该保留。
 
 ### 修复 — `build_mod` 现在认 `.csproj`，多工程布局不会再编出错的产物
 

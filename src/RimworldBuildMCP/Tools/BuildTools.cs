@@ -135,7 +135,7 @@ public static class BuildTools
         }, J);
     }
 
-    [McpServerTool, Description("编译一个模组工程。默认不执行工程里的 build.ps1（那是任意代码，工坊模组也可能带），用 csc 直编到 _State\\build\\out_<时间戳>\\。给了 projectFile（或目录下只有一个 .csproj）就按工程定义编：只编 <Compile> 列的源文件、按 <AssemblyName> 命名产物、按 <HintPath> 引程序集；多工程布局下必须走这条路，否则会把 CLI 的 Main 也塞进游戏 DLL。没给工程就退回「目录下所有 .cs 编成一个 DLL」的老行为。引用默认吃全量 .NET 参考程序集 + 游戏程序集；确实需要项目自己的安装逻辑时传 runProjectScript:true。可顺带跑 api_check。")]
+    [McpServerTool, Description("编译一个模组工程。默认不执行工程里的 build.ps1（那是任意代码，工坊模组也可能带），用 csc 直编到 _State\\build\\out_<时间戳>\\。给了 projectFile（或 projectPath 直接给 .csproj）就按工程定义编：只编 <Compile> 列的源文件、按 <AssemblyName> 命名产物、按 <HintPath> 引程序集；多工程布局下必须走这条路。目录下有多个 csproj 又没指定工程时**拒绝编译**（exitCode -4），不猜——按目录直编会把 CLI 的 Main 一起塞进游戏 DLL，产物能加载但行为是错的。只有一个 csproj 的模组自动用它，一个都没有就按目录直编。引用默认吃全量 .NET 参考程序集 + 游戏程序集；确实需要项目自己的安装逻辑时传 runProjectScript:true。可顺带跑 api_check。")]
     public static string build_mod(
         [Description("工程目录（模组根，或其下 Source 目录），也可以直接传 .csproj 路径")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
@@ -148,10 +148,10 @@ public static class BuildTools
         var ver = S(version);
         try
         {
+            // 不在这里滤掉不存在的路径：交给 ModBuilder 记 missing-refs，静默跳过等于假装引用齐了
             var extra = string.IsNullOrWhiteSpace(extraRefs)
                 ? null
-                : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Where(File.Exists).ToList();
+                : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             // projectPath 直接给 .csproj 时视为 projectFile
             var csproj = projectFile;
             if (string.IsNullOrWhiteSpace(csproj) && projectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -193,6 +193,8 @@ public static class BuildTools
             if (res.Method == "blocked")
                 payload["hint"] = "build.ps1 被判为会拉取/执行外部内容，未执行。先看 script.findings 里的行，确认无害后再传 allowUnsafeScript:true；"
                                 + "不想跑脚本就维持默认（csc 直编），功能不受影响。";
+            else if (res.Method.StartsWith("refused", StringComparison.Ordinal))
+                payload["hint"] = "没编：多工程布局又没指定工程，拒绝猜。把要编的那个 .csproj 传给 projectFile（或直接作为 projectPath）再调一次。";
             else if (res.ExitCode != 0)
                 payload["hint"] = "编译失败：先看 stdout 里的 CS 错误行；引用缺失优先检查 build.ps1 的 -HarmonyDll 路径与版本目录。";
 
@@ -397,7 +399,7 @@ public static class BuildTools
         }
     }
     /// <summary>About.xml 里的 packageId，读不到就返回 null（只做展示，不参与判定）。</summary>
-    private static string? AboutPackageId(string modDir)
+    internal static string? AboutPackageId(string modDir)
     {
         try
         {

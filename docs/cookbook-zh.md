@@ -219,4 +219,12 @@ build_mod { "projectPath": "<模组>/Source/Loadout/Loadout.csproj", "version": 
 
 指到 `.csproj`（或用 `projectFile` 参数）就按工程定义编：只编 `<Compile>` 列的源文件、按 `<AssemblyName>` 命名产物、按各个 `<HintPath>` 引程序集。只给目录的话是「目录下所有 `.cs` 编成一个 DLL」，多工程布局下 CLI 的 `Program.Main` 会一起进游戏程序集——编得过，产物还是错的。
 
-返回的东西是用来核对的，不是用来相信的：`sources[]` 里不该有 CLI 的入口、`assemblyName` 该等于 `About` 期望的那个、`references[]` 里该有游戏自带的程序集。一个目录下有多个 csproj 又没指定的话，工具给 `multiple-projects` 警告并退回老行为，不替你挑。
+返回的东西是用来核对的，不是用来相信的：`sources[]` 里不该有 CLI 的入口、`assemblyName` 该等于 `About` 期望的那个、`references[]` 里该有游戏自带的程序集。一个目录下有多个 csproj 又没指定的话，工具**拒编**（`exitCode -4` / `method refused` / 警告 `refused-multiple-projects`），不去猜——它不需要替你挑，只需要不给你一份错的。
+
+同样的口径也管着 `dev_cycle`：
+
+```text
+dev_cycle { "projectPath": "<模组>", "projectFile": "<模组>/Source/Loadout/Loadout.csproj", "install": true, "confirm": true }
+```
+
+`projectFile` 会透传给 `build_mod`，一条命令「编对 + 装对 + 体检」。装完再核一眼 `install.assemblyName` 与 `install.packageId`：文件名和程序集名对不上会出 `assembly-name-mismatch` 警告——那通常意味着装进去的不是这个工程该有的产物（比如目录直编那份把 `Program.Main` 也带上了）。

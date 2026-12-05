@@ -20,7 +20,20 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — `dev_cycle` understands the project too, and a build that misses it is now refused
+
+0.7.0 fixed `build_mod` and left `dev_cycle` behind: it had no `projectFile` argument and never descended into `Source\` looking for a csproj, so a mod root went straight to the directory build and the result was installed without a word — 123,392 B, `asmName=MicvChanLoadout`, 92 types, `Program` and `SelfTest` inside, where the right artifact was 101,888 B and 85 types. That is the worst shape a failure takes: the compile is clean, the health check passes, and only the game is wrong.
+
+- **`dev_cycle` passes `projectFile` through** (a `.csproj` as `projectPath` works the same way), so one command builds, installs and checks. The `build` node now carries `projectFile` / `assemblyName` / `sourceCount` / `buildWarnings` / `note`, which tells you whether the project definition or the directory scan produced the DLL before anything is installed.
+- **Several projects and none named means refusal, not a guess**: `build_mod` and `dev_cycle` return `exitCode -4` / `method refused` / a `refused-multiple-projects` warning, with `note` explaining why (when shared sources are `Include`d by several projects, the CLI's `Main` rides into the game assembly) and how to fix it (pass the `.csproj` you mean). `dev_cycle` stops at the build and installs nothing. Mods with a single csproj are unaffected.
+- **The install now states its provenance**: `dev_cycle`'s `install` node reports `assemblyName` and `packageId`, and raises `assembly-name-mismatch` when the file name and the metadata disagree.
+- `build_mod`'s `refused` gets its own hint instead of sharing the generic "fix the CS errors" line.
+
+Measured on the loadout (1.7): `dev_cycle` without `projectFile` → `method: refused`, `refused-multiple-projects`, nothing installed; with `Loadout.csproj` → 18 sources, `assemblyName: Loadout`, 101,888 B installed, `packageId: micvchan.loadout`, no mismatch, `checkMod` clean. An `extraRefs` path that does not exist → `missing-refs` warning and the compile still succeeds. The no-csproj regression (`DevProbePatch`) still takes the directory path: one source, 241 references.
+
 ## [0.7.0] — 2026-12-05
+
+> **Archive note**: this version's "several csproj and none named → `multiple-projects` warning plus the old directory behaviour" was superseded by 0.7.1: it is now refused outright (`exitCode -4` / `method refused`). The directory-built artifact loads and passes the health check while carrying the CLI's `Main` into the game assembly — a silent wrong result, not something to keep.
 
 ### Fixed — `build_mod` understands `.csproj`, so a multi-project layout no longer builds the wrong artifact
 

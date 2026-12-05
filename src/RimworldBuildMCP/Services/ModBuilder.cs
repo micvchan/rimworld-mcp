@@ -205,9 +205,19 @@ public static class ModBuilder
         var warnings = new List<string>();
 
         // 1) 工程定义优先：多工程布局里"目录即程序集"会编错东西（把 CLI 的 Main 一起塞进游戏 DLL）
-        var plan = !string.IsNullOrWhiteSpace(projectFile)
-            ? ReadProjectFile(projectFile!, modRoot, warnings, gameDir)
-            : AutoDetectProject(modRoot, warnings, gameDir);
+        BuildPlan? plan;
+        if (!string.IsNullOrWhiteSpace(projectFile))
+        {
+            plan = ReadProjectFile(projectFile!, modRoot, warnings, gameDir);
+        }
+        else
+        {
+            plan = AutoDetectProject(modRoot, warnings, out var refuse, gameDir);
+            // 多个 csproj 又不指定工程：拒绝编译，不猜。编出来的错产物会被原样装进游戏，
+            // 比编译失败难发现得多 —— "没走成工程定义"不等于"编对了"。
+            if (refuse != null)
+                return new BuildResult { ExitCode = -4, Method = "refused", Note = refuse, Warnings_ = warnings };
+        }
 
         List<string> sources;
         string asmName;
@@ -372,18 +382,26 @@ public static class ModBuilder
         return plan;
     }
 
-    /// <summary>projectFile 没给时，只在恰好一个工程时才自动采用；多个就老实回退目录直编，别替人挑。</summary>
-    private static BuildPlan? AutoDetectProject(string modRoot, List<string> warnings, string? gameDir = null)
+    /// <summary>
+    /// projectFile 没给时，只在恰好一个工程时才自动采用。多个 csproj 就把名字交回去拒绝编译：
+    /// 这种布局下按目录直编一定是错的产物（共享库被两边 Include，CLI 的 Main 会进游戏程序集），
+    /// 而错产物能装进游戏、能跑起来，只是行为不对 —— 比编译失败难发现得多。
+    /// </summary>
+    private static BuildPlan? AutoDetectProject(string modRoot, List<string> warnings, out string? refuse, string? gameDir = null)
     {
+        refuse = null;
         var found = Directory.EnumerateFiles(modRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(f => !f.Contains(@"\obj\") && !f.Contains(@"\bin\"))
             .ToList();
         if (found.Count == 0) return null;
         if (found.Count > 1)
         {
-            warnings.Add("multiple-projects: 目录下有 " + found.Count + " 个 csproj（"
-                + string.Join(", ", found.Select(Path.GetFileName)) + "），未指定 projectFile，"
-                + "已按目录直编——这会把所有 .cs 编成一个 DLL，多工程布局下是错的产物。");
+            refuse = "目录下有 " + found.Count + " 个 csproj（" + string.Join(", ", found.Select(Path.GetFileName))
+                + "），没有指定 projectFile，已拒绝编译。这种布局按目录直编会把所有 .cs 编成一个 DLL"
+                + "（共享源码被多个工程 Include 时，CLI 的 Main 会一起进游戏程序集），产物能加载但行为是错的。"
+                + "要编哪个工程就把它的 .csproj 路径传给 projectFile（或直接作为 projectPath）。"
+                + "只有一个工程的模组不受影响，仍按目录直编。";
+            warnings.Add("refused-multiple-projects: " + string.Join(", ", found));
             return null;
         }
         return ReadProjectFile(found[0], modRoot, warnings, gameDir);

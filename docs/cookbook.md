@@ -219,4 +219,12 @@ build_mod { "projectPath": "<mod>/Source/Loadout/Loadout.csproj", "version": "1.
 
 Pointing at the `.csproj` (or passing `projectFile`) makes the build follow the project definition — only the files `<Compile>` lists, named after `<AssemblyName>`, referencing each `<HintPath>`. A directory-only build packs every `.cs` into one DLL, which in a multi-project layout means the CLI's `Program.Main` ships inside the game assembly: it compiles and is still the wrong artifact.
 
-The reply is meant to be checked rather than trusted: `sources[]` should not contain the CLI's entry point, `assemblyName` should be what `About` expects, `references[]` should include the game's own assemblies. With several csproj in one folder and none named, the tool warns `multiple-projects` and falls back to the old behaviour instead of choosing for you.
+The reply is meant to be checked rather than trusted: `sources[]` should not contain the CLI's entry point, `assemblyName` should be what `About` expects, `references[]` should include the game's own assemblies. With several csproj in one folder and none named, the build is **refused** (`exitCode -4`, `method refused`, `refused-multiple-projects` warning) instead of choosing for you — it doesn't need to pick, it just needs to not hand you a wrong artifact.
+
+`dev_cycle` follows the same rule:
+
+```text
+dev_cycle { "projectPath": "<mod>", "projectFile": "<mod>/Source/Loadout/Loadout.csproj", "install": true, "confirm": true }
+```
+
+`projectFile` is passed through to `build_mod`, so build, install and the check happen in one command. Afterwards read `install.assemblyName` and `install.packageId`: a filename that disagrees with the assembly name raises `assembly-name-mismatch`, which usually means the installed DLL is not this project's artifact (the directory-built one carrying `Program.Main`, for instance).

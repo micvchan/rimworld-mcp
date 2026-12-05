@@ -325,6 +325,9 @@ public static class DevTools
         try { res = ModBuilder.Build(Root, ver, modRoot, extraRefs); }
         catch (Exception ex) { return (false, null, new List<ApiIssue>(), ex.Message); }
 
+        if (res.Method.StartsWith("refused", StringComparison.Ordinal))
+            return (false, null, new List<ApiIssue>(), res.Note);
+
         if (res.ExitCode != 0)
         {
             var head = string.Join("\n", res.StdOut.Split('\n').Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"\berror CS\d{4}")).Take(8));
@@ -338,10 +341,11 @@ public static class DevTools
         return (true, res.OutputDll, issues, null);
     }
 
-    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 装完再跑一次整包体检 · check_mod → 可选启动一次冒烟。把 build_mod / install_dll / check_mod / smoke_test 合成一次调用，并给出每步的结论。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
+    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 装完再跑一次整包体检 · check_mod → 可选启动一次冒烟。把 build_mod / install_dll / check_mod / smoke_test 合成一次调用，并给出每步的结论。多工程布局要传 projectFile：目录下有不止一个 csproj 又没指定时直接拒绝编译，不去猜——错产物能装进游戏、跑起来也不报错，比编译失败难发现得多。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
     public static string dev_cycle(
-        [Description("工程目录（模组根，或其下 Source）")] string projectPath,
+        [Description("工程目录（模组根，或其下 Source），也可以直接传 .csproj 路径")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("指定 .csproj（绝对路径）。多工程布局（例如游戏程序集 + CLI + 共享库）必须传：目录下不止一个 csproj 又没指定时，编译会被拒绝而不是猜一个")] string? projectFile = null,
         [Description("编译成功后是否装机，默认 true")] bool install = true,
         [Description("目标模组目录；留空则用工程目录（多版本时自动落到该版本子目录）")] string? targetModDir = null,
         [Description("装机后的文件名（不含扩展名），留空沿用 DLL 文件名")] string? renameTo = null,
@@ -368,7 +372,14 @@ public static class DevTools
                 version = ver,
                 modRoot,
                 contentDir,
-                wouldBuild = new { projectPath = modRoot, extraRefs = extraRefs ?? "" },
+                wouldBuild = new
+                {
+                    projectPath = modRoot,
+                    projectFile = string.IsNullOrWhiteSpace(projectFile)
+                        ? (projectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ? projectPath : "<未指定：目录下有多个 csproj 会拒绝编译>")
+                        : projectFile,
+                    extraRefs = extraRefs ?? ""
+                },
                 wouldInstall = install ? new { destDir, renameTo = renameTo ?? "<沿用 DLL 名>" } : null,
                 wouldLaunch = launch ? new { waitSeconds = Math.Clamp(waitSeconds, 5, 900) } : null,
                 note = "dryRun 不编译不写盘。要真跑再调一次并传 confirm:true。"
@@ -377,8 +388,12 @@ public static class DevTools
 
         var extra = string.IsNullOrWhiteSpace(extraRefs)
             ? null
-            : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(File.Exists).ToList();
+            : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+        // projectPath 直接给 .csproj 时视为 projectFile，和 build_mod 一个口径
+        var csproj = projectFile;
+        if (string.IsNullOrWhiteSpace(csproj) && projectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            csproj = projectPath;
 
         var payload = new Dictionary<string, object?>
         {
@@ -388,7 +403,7 @@ public static class DevTools
         };
 
         BuildResult res;
-        try { res = ModBuilder.Build(Root, ver, modRoot, extra); }
+        try { res = ModBuilder.Build(Root, ver, modRoot, extra, false, false, csproj); }
         catch (Exception ex) { return Err("build_failed", ex.Message, new { modRoot }); }
 
         payload["build"] = new
@@ -399,8 +414,21 @@ public static class DevTools
             outputDll = res.OutputDll,
             method = res.Method,
             durationMs = res.DurationMs,
+            // 工程定义 / 目录直编 / 拒绝编译，是三种不同的产物来源，不能混在一个 ok 里
+            projectFile = res.ProjectFile,
+            assemblyName = res.AssemblyName,
+            sourceCount = res.Sources.Count,
+            buildWarnings = res.Warnings_.Take(30),
+            note = res.Note,
             stdout = Truncate(res.StdOut, 2500)
         };
+
+        if (res.Method.StartsWith("refused", StringComparison.Ordinal))
+        {
+            payload["stage"] = "build";
+            payload["hint"] = "没编也没装：目录里有多个 csproj 又没指定工程，拒绝猜。把要编的那个 .csproj 传给 projectFile 再调一次。";
+            return JsonSerializer.Serialize(payload, J);
+        }
 
         if (res.ExitCode != 0)
         {
@@ -433,14 +461,22 @@ public static class DevTools
             File.Copy(res.OutputDll, dest, true);
 
             var check = ApiChecker.Check(dest, RefIndex.Build(Root, Path.Combine(Root, ver), ver), ver);
-            payload["install"] = new
+            // 装进去的是谁的 DLL：文件名与元数据里的 AssemblyName 对一眼，错产物至少留个痕迹
+            var asmName = ModBuilder.ReadAssemblyName(dest);
+            var installPayload = new Dictionary<string, object?>
             {
-                installed = dest,
-                backup,
-                sizeBytes = new FileInfo(dest).Length,
-                missing = check.Count,
-                note = check.Count > 0 ? "装上的 DLL 仍有缺类型/成员，进游戏会炸" : "引用全部能解析"
+                ["installed"] = dest,
+                ["backup"] = backup,
+                ["sizeBytes"] = new FileInfo(dest).Length,
+                ["assemblyName"] = asmName,
+                ["packageId"] = BuildTools.AboutPackageId(targetDir),
+                ["missing"] = check.Count,
+                ["note"] = check.Count > 0 ? "装上的 DLL 仍有缺类型/成员，进游戏会炸" : "引用全部能解析"
             };
+            if (asmName != null && !string.Equals(asmName, Path.GetFileNameWithoutExtension(dest), StringComparison.OrdinalIgnoreCase))
+                installPayload["warning"] = "assembly-name-mismatch: 文件叫 " + Path.GetFileName(dest) + "，里面的 AssemblyName 是 " + asmName
+                    + "。确认装的是这个模组该有的产物；多工程布局下常见于误用了目录直编。";
+            payload["install"] = installPayload;
             if (check.Count > 0)
             {
                 payload["ok"] = false;
