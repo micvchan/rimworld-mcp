@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-05
+
 ### 修复 — `build_mod` 现在认 `.csproj`，多工程布局不会再编出错的产物
 
 改之前它只看目录：「`Source` 下有几个 `.cs` 就全编成一个 DLL」，产物名取模组目录名。四工程布局（游戏程序集 / CLI / 两个共享库，后两个被两边同时 `Include`）按这条规则编出来，`Program.Main` 和整套自检代码会一起进游戏程序集——编得过，但装进游戏是错的产物；名字也是 `MicvChanLoadout.dll`，跟 `About` 要的 `Loadout.dll` 对不上。
@@ -55,9 +57,11 @@ RimArcho 只有一种传输：`archo mcp`，stdio。只认 URL 的客户端用�
 
 下游报错会被包成工具结果（`isError: true`）返回，而不是让 HTTP 500——客户端看到的应该是「这个工具失败了，原因是…」，而不是传输断了。要 Archo 那 49 个工具也就一个开关：在 `serve-http.ps1` 的 `archo` 条目 `Extra` 里补 `--tools all`。
 
+从 0.7.0 起发布包里就有这个 exe。之前它只在源码树里：`publish.ps1` 认它，`.github/workflows/release.yml` 不认，于是下载的人拿不到一个 changelog 写着的功能。CI 的三步（build、merge、self-contained）现在都带上它；`ModelContextProtocol.*` 实测与三个服务同版本，合并那步不会报冲突。
+
 ### 新增 — 同一份 exe 也能当 HTTP 服务，给只肯填 URL 的客户端用
 
-stdio 要求客户端自己拉进程、接管标准输入输出。不是每个客户端都肯：豆包的自定義聯接器只有一个名字、一个传输类型、一个 URL 和一个 Headers 框，别的一概没有。三个服务现在都认 `--http <端口>`，在 `http://127.0.0.1:<端口>/mcp` 上以 Streamable HTTP 提供同一套工具。实测（真的走 HTTP）：`initialize` 返回 `serverInfo.title`，`tools/list` 拿到的仍是 stdio 那 23 / 25 / 6 个工具，`config` 回 `ok: true` 且内容一致。
+stdio 要求客户端自己拉进程、接管标准输入输出。不是每个客户端都肯：豆包的自定義聯接器只有一个名字、一个传输类型、一个 URL 和一个 Headers 框，别的一概没有。三个服务现在都认 `--http <端口>`，在 `http://127.0.0.1:<端口>/mcp` 上以 Streamable HTTP 提供同一套工具。实测（真的走 HTTP）：`initialize` 返回 `serverInfo.title`，`tools/list` 拿到的仍是 stdio 那 25 / 25 / 6 个工具，`config` 回 `ok: true` 且内容一致。
 
 `serve-http.ps1` 负责三件的启停与状态（`-Action status` 逐个问 `/health`），返回值之前先等端口真的有应答，并且自动挑较新的那份 exe——自包含的 `dist` 或源码的 `bin\Release`——所以改了代码不会悄悄还在跑旧服务。
 
@@ -540,7 +544,10 @@ RimArcho 自带 MCP server，两边动的是同一份 `ModsConfig.xml`。此前�
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.2...v0.6.0
+[0.5.2]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0

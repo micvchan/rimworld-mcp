@@ -1,7 +1,9 @@
 name: release
 
-# Pushing a v* tag builds the three servers and attaches the merged output to
-# the GitHub Release.
+# Pushing a v* tag builds the servers and attaches the merged output to the
+# GitHub Release. Since 0.7.0 that includes `RimworldStdioBridge.exe`: it is the
+# only way to put a stdio-only MCP (RimArcho) behind a URL, so a download that
+# lacks it is missing a feature the changelog describes.
 #
 # Two assets per release, because the install cost differs and pretending it
 # does not is what gets a download closed at the first line:
@@ -60,10 +62,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build the three servers
+      - name: Build the servers
         shell: pwsh
         run: |
-          foreach ($p in @('src/RimworldLogMCP','src/RimworldLoadoutMCP','src/RimworldBuildMCP')) {
+          foreach ($p in @('src/RimworldLogMCP','src/RimworldLoadoutMCP','src/RimworldBuildMCP','src/RimworldStdioBridge')) {
             dotnet build $p -c Release
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
@@ -78,7 +80,7 @@ jobs:
           $dist = 'dist'
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           $conflict = @()
-          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP')) {
+          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP','RimworldStdioBridge')) {
             $src = Join-Path "src/$p/bin/Release/net10.0" ''
             Get-ChildItem $src -File | ForEach-Object {
               $t = Join-Path $dist $_.Name
@@ -104,8 +106,8 @@ jobs:
           # The runtime-free asset. Each server is published on its own because
           # a single-file self-contained build cannot be merged the way the
           # framework-dependent output can - every copy carries its own runtime,
-          # so three exes in three folders is the only honest layout.
-          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP')) {
+          # so one folder per executable is the only honest layout.
+          foreach ($p in @('RimworldLogMCP','RimworldLoadoutMCP','RimworldBuildMCP','RimworldStdioBridge')) {
             dotnet publish "src/$p" -c Release -r win-x64 --self-contained true `
               -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
               -o "dist-selfcontained/$p"
@@ -158,9 +160,9 @@ jobs:
           Add-Content release-notes.md "| ``$asset`` | .NET 10 runtime | ~2 MB | ``$sha`` |"
           Add-Content release-notes.md "| ``$assetSc`` | nothing | ~100 MB | ``$shaSc`` |"
           Add-Content release-notes.md ''
-          Add-Content release-notes.md 'Framework-dependent / 框架依赖：three stdio MCP servers, needs the .NET 10 runtime.'
+          Add-Content release-notes.md 'Framework-dependent / 框架依赖：three stdio MCP servers plus the stdio→HTTP bridge, needs the .NET 10 runtime.'
           Add-Content release-notes.md ''
-          Add-Content release-notes.md 'Self-contained / 自带运行时：one folder per server, each holding a single `*Server.exe` with the runtime inside. Unzip, point the client at the exe, no install step.'
+          Add-Content release-notes.md 'Self-contained / 自带运行时：one folder per executable, each holding a single exe with the runtime inside. Unzip, point the client at the exe, no install step.'
           Add-Content release-notes.md ''
           Add-Content release-notes.md 'Verify / 校验：`sha256sum <asset>` · PowerShell `(Get-FileHash <asset> -Algorithm SHA256).Hash`'
 

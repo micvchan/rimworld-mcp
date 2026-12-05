@@ -20,6 +20,8 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-05
+
 ### Fixed — `build_mod` understands `.csproj`, so a multi-project layout no longer builds the wrong artifact
 
 It used to look only at directories: every `.cs` under `Source` became one DLL, named after the mod folder. In a four-project layout (the game assembly, a CLI, and two shared libraries that both sides `Include`), that rule packs `Program.Main` and the whole self-check suite into the game assembly — it compiles, but what lands in the game is wrong. The name came out as `MicvChanLoadout.dll` too, while `About` asks for `Loadout.dll`.
@@ -53,9 +55,11 @@ RimArcho ships one transport: `archo mcp`, stdio. A URL-only client cannot use t
 
 A downstream failure is returned as a tool result (`isError: true`) rather than a 500, so the client sees "this tool failed, because…" instead of a broken transport. Archo's own 49-tool mode is one flag away: add `--tools all` to the `archo` entry's `Extra` in `serve-http.ps1`.
 
+0.7.0 is the first release that ships the exe. Until now it existed only in the source tree: `publish.ps1` knew about it, `.github/workflows/release.yml` did not, so a download was missing a feature the changelog described. All three CI steps (build, merge, self-contained) now include it; `ModelContextProtocol.*` measures identical to the servers' copies, so the merge step has nothing to conflict over.
+
 ### Added — the same exe can also be an HTTP server, for clients that only take a URL
 
-stdio asks the client to spawn a process and own its stdin/stdout. Not every client will: Doubao's custom-connector dialog is a name, a transport type, a URL and a headers box, and nothing else. All three binaries now accept `--http <port>` and serve Streamable HTTP at `http://127.0.0.1:<port>/mcp` over the same tool set. Measured over the wire: `initialize` returns `serverInfo.title`, `tools/list` returns the same 23 / 25 / 6 tools as stdio, and a `config` call comes back with `ok: true` and the same payload.
+stdio asks the client to spawn a process and own its stdin/stdout. Not every client will: Doubao's custom-connector dialog is a name, a transport type, a URL and a headers box, and nothing else. All three binaries now accept `--http <port>` and serve Streamable HTTP at `http://127.0.0.1:<port>/mcp` over the same tool set. Measured over the wire: `initialize` returns `serverInfo.title`, `tools/list` returns the same 25 / 25 / 6 tools as stdio, and a `config` call comes back with `ok: true` and the same payload.
 
 `serve-http.ps1` starts, stops and reports all three (`-Action status` asks each `/health`), blocks until the port actually answers, and picks whichever binary is newer — the self-contained `dist` build or the source `bin\Release` one — so editing code cannot silently keep an old server running.
 
@@ -589,7 +593,10 @@ First public release. Three MCP servers, 20 tools.
 
 </details>
 
-[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/micvchan/rimworld-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.2...v0.6.0
+[0.5.2]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/micvchan/rimworld-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/micvchan/rimworld-mcp/compare/v0.3.0...v0.4.0

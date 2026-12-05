@@ -54,9 +54,9 @@ if ($zh) { $sb.Add($zh) } else { $sb.Add("_``$version`` 还没有中文条目—
 $sb.Add('')
 $sb.Add('---')
 $sb.Add('')
-$sb.Add("``$asset`` — three stdio MCP servers, Windows x64, needs the .NET 10 runtime; ``rimworld-mcp-$Tag-win-x64-selfcontained.zip`` is the same build with the runtime inside. Unzip anywhere and give each MCP client one entry per ``*Server.exe``.")
+$sb.Add("``$asset`` — three stdio MCP servers plus the stdio→HTTP bridge, Windows x64, needs the .NET 10 runtime; ``rimworld-mcp-$Tag-win-x64-selfcontained.zip`` is the same build with the runtime inside. Unzip anywhere and give each MCP client one entry per ``*Server.exe``.")
 $sb.Add('')
-$sb.Add("``$asset`` — 三个 stdio MCP server，Windows x64，需要 .NET 10 运行时；``rimworld-mcp-$Tag-win-x64-selfcontained.zip`` 是同一份构建、运行时装在包里。解压到任意目录，为每个 ``*Server.exe`` 各配一条 MCP 客户端条目。")
+$sb.Add("``$asset`` — 三个 stdio MCP server 加一个 stdio→HTTP 桥接器，Windows x64，需要 .NET 10 运行时；``rimworld-mcp-$Tag-win-x64-selfcontained.zip`` 是同一份构建、运行时装在包里。解压到任意目录，为每个 ``*Server.exe`` 各配一条 MCP 客户端条目。")
 $sb.Add('')
 $sb.Add("**Full changelog / 完整更新记录:** [English](https://github.com/micvchan/rimworld-mcp/blob/master/CHANGELOG.md) · [中文](https://github.com/micvchan/rimworld-mcp/blob/master/CHANGELOG.zh-CN.md) · [compare]($compare)")
 

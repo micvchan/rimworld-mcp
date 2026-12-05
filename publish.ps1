@@ -1,10 +1,10 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    打「解压即用」的三个单文件 exe（自包含，目标机不用装 .NET）。
+    打「解压即用」的单文件 exe：三个服务和 stdio→HTTP 桥接器，各自一个（自包含，目标机不用装 .NET）。
 
 .DESCRIPTION
-    dotnet publish + PublishSingleFile + SelfContained。三个服务各自一个 exe，
+    dotnet publish + PublishSingleFile + SelfContained。每个程序各自一个 exe，
     输出到 dist/，附 SHA256SUMS.txt 和一个 zip。默认 win-x64。
 
     带 native 库自解压（IncludeNativeLibrariesForSelfExtract）：单文件里既要有托管代码，

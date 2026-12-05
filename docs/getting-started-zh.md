@@ -13,7 +13,7 @@ title: 安装与连接
 
 三个服务都是纯 MCP stdio 程序：没有窗口、没有托盘图标、没有按钮。「从哪进」这个问题的答案是——只能从 MCP 客户端进，所以解压之后找不到可点的东西是正常的。
 
-`publish.ps1` 会打出自包含版本：三个单文件，各约 37 MB，运行时已经封在 exe 里。之后用 `doctor` 确认它能不能看到你的游戏目录。
+`publish.ps1` 会打出自包含版本：四个单文件（三个服务加一个桥接器），各约 37 MB，运行时已经封在 exe 里。之后用 `doctor` 确认它能不能看到你的游戏目录。
 
 1. 拿到 zip——release 附件，或者自己打：`pwsh -File publish.ps1`（输出 `dist/tools-<日期>-win-x64/`、一个 zip 和 `SHA256SUMS.txt`）。解压到路径短、没有空格的地方。
 2. 把 `RIMWORLD_ROOT` 指到**包含** `1.7\` 的那一层（不是 `1.7\` 里面）。
@@ -50,7 +50,7 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-三个都是独立的 `net10.0` 控制台程序，输出在各自的 `bin\Release\net10.0\`。
+四个都是独立的 `net10.0` 控制台程序，输出在各自的 `bin\Release\net10.0\`。
 
 ## 3. 配置
 

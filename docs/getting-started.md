@@ -13,7 +13,7 @@ title: Getting started
 
 The servers are plain MCP stdio programs. There is no window, no tray icon and no button — the only way to "open" them is from an MCP client, which is why the first question after unzipping is always *where do I click*.
 
-`publish.ps1` produces a self-contained build: three single files, ~37 MB each, with the runtime baked in. `doctor` then tells you whether the thing you unzipped can see your install.
+`publish.ps1` produces a self-contained build: four single files (three servers plus the stdio→HTTP bridge), ~37 MB each, with the runtime baked in. `doctor` then tells you whether the thing you unzipped can see your install.
 
 1. Get the zip — a release asset, or build it yourself: `pwsh -File publish.ps1` (writes `dist/tools-<date>-win-x64/` plus a zip and `SHA256SUMS.txt`). Unzip somewhere short and space-free.
 2. Set `RIMWORLD_ROOT` to the folder that *contains* `1.7\` (not `1.7\` itself).
@@ -49,7 +49,7 @@ dotnet build -c Release src/RimworldLoadoutMCP
 dotnet build -c Release src/RimworldBuildMCP
 ```
 
-All three are standalone `net10.0` console apps; output lands in each project's `bin\Release\net10.0\`.
+All four are standalone `net10.0` console apps; output lands in each project's `bin\Release\net10.0\`.
 
 ## 3. Configure
 
