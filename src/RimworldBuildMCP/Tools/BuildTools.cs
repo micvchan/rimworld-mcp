@@ -135,11 +135,12 @@ public static class BuildTools
         }, J);
     }
 
-    [McpServerTool, Description("编译一个模组工程。默认不执行工程里的 build.ps1（那是任意代码，工坊模组也可能带），一律用 csc 直编到 _State\\build\\out_<时间戳>\\，引用按版本自动选（1.7 用根目录 Assembly-CSharp + UnityStubs + .NET Core 运行时，1.6 用 Managed 下的 mscorlib/UnityEngine）。确实需要项目自己的安装逻辑时传 runProjectScript:true，届时会先给出脚本的 sha256 与危险写法清单；脚本里有下载/动态执行一类写法还要再加 allowUnsafeScript:true。可顺带跑 api_check。")]
+    [McpServerTool, Description("编译一个模组工程。默认不执行工程里的 build.ps1（那是任意代码，工坊模组也可能带），用 csc 直编到 _State\\build\\out_<时间戳>\\。给了 projectFile（或目录下只有一个 .csproj）就按工程定义编：只编 <Compile> 列的源文件、按 <AssemblyName> 命名产物、按 <HintPath> 引程序集；多工程布局下必须走这条路，否则会把 CLI 的 Main 也塞进游戏 DLL。没给工程就退回「目录下所有 .cs 编成一个 DLL」的老行为。引用默认吃全量 .NET 参考程序集 + 游戏程序集；确实需要项目自己的安装逻辑时传 runProjectScript:true。可顺带跑 api_check。")]
     public static string build_mod(
-        [Description("工程目录（模组根，或其下 Source 目录）")] string projectPath,
+        [Description("工程目录（模组根，或其下 Source 目录），也可以直接传 .csproj 路径")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
         [Description("额外引用的程序集，分号分隔的绝对路径。写兼容补丁时要用：调用别的模组的类型（例如复用它的判定逻辑）就得把它的 DLL 引进来")] string? extraRefs = null,
+        [Description("指定 .csproj（绝对路径）。留空则在目录下自动找：恰好一个才用，多个会警告并回退目录直编")] string? projectFile = null,
         [Description("编译后立即做 API 静态检查，默认 true")] bool checkApi = true,
         [Description("是否执行工程自带的 build.ps1。默认 false —— 执行脚本等于执行任意代码。先看返回里的 script 字段再决定")] bool runProjectScript = false,
         [Description("脚本里检测到下载/动态执行写法时，是否仍然执行。默认 false。只在已经逐行看过脚本、确认无害时打开")] bool allowUnsafeScript = false)
@@ -151,7 +152,11 @@ public static class BuildTools
                 ? null
                 : extraRefs!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Where(File.Exists).ToList();
-            var res = ModBuilder.Build(Root, ver, projectPath, extra, runProjectScript, allowUnsafeScript);
+            // projectPath 直接给 .csproj 时视为 projectFile
+            var csproj = projectFile;
+            if (string.IsNullOrWhiteSpace(csproj) && projectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                csproj = projectPath;
+            var res = ModBuilder.Build(Root, ver, projectPath, extra, runProjectScript, allowUnsafeScript, csproj);
             var payload = new Dictionary<string, object?>
             {
                 ["ok"] = res.ExitCode == 0,
@@ -162,6 +167,13 @@ public static class BuildTools
                 ["errors"] = res.Errors,
                 ["warnings"] = res.Warnings,
                 ["outputDll"] = res.OutputDll,
+                ["assemblyName"] = res.AssemblyName,
+                ["projectFile"] = res.ProjectFile,
+                ["sourceCount"] = res.Sources.Count,
+                ["sources"] = res.Sources.Take(200),
+                ["referenceCount"] = res.References.Count,
+                ["references"] = res.References.Select(Path.GetFileName).Take(60),
+                ["buildWarnings"] = res.Warnings_.Take(30),
                 ["stdout"] = Truncate(res.StdOut, 4000),
                 ["stderr"] = Truncate(res.StdErr, 2000),
                 ["note"] = res.Note,
@@ -273,48 +285,55 @@ public static class BuildTools
         try
         {
             if (!Directory.Exists(modDir)) return Err("mod_dir_not_found", modDir);
-            var idx = RefIndex.Build(Root, Path.Combine(Root, ver), ver);
-
-            var issues = new List<ApiIssue>();
-            issues.AddRange(ModChecks.CheckXml(modDir, idx, ModTypeIndex.Build(Root, ver)));
-            issues.AddRange(ModChecks.CheckSource(modDir, idx));
-
-            var dllsChecked = 0;
-            if (includeDll)
-            {
-                foreach (var dll in Directory.EnumerateFiles(modDir, "*", SearchOption.AllDirectories)
-                             .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                                         || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase))
-                             .Take(40))
-                {
-                    if (!dll.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase)) continue;
-                    var name = Path.GetFileNameWithoutExtension(dll);
-                    if (name.Equals("0Harmony", StringComparison.OrdinalIgnoreCase)) continue;
-                    dllsChecked++;
-                    issues.AddRange(ApiChecker.Check(dll, idx, ver));
-                    issues.AddRange(ModChecks.CheckHarmonyTargets(dll, idx));
-                }
-            }
-
-            issues = ModChecks.Dedup(issues);
-            var errors = issues.Count(i => i.Severity == "error");
+            var health = ModHealth(modDir, ver, includeDll);
 
             return JsonSerializer.Serialize(new
             {
-                ok = errors == 0,
+                ok = health.ErrorCount == 0,
                 version = ver,
                 mod = modDir,
-                dllsChecked,
-                issueCount = issues.Count,
-                errorCount = errors,
-                byCode = issues.GroupBy(i => i.Code).ToDictionary(g => g.Key, g => g.Count()),
-                issues = issues.Take(150)
+                dllsChecked = health.DllsChecked,
+                issueCount = health.Issues.Count,
+                errorCount = health.ErrorCount,
+                byCode = health.ByCode,
+                issues = health.Issues.Take(150)
             }, J);
         }
         catch (Exception ex)
         {
             return Err("check_mod_failed", ex.Message);
         }
+    }
+
+    /// <summary>check_mod 的本体。dev_cycle 装完机也要用同一套口径，所以抽出来共用。</summary>
+    internal static (List<ApiIssue> Issues, int ErrorCount, object ByCode, int DllsChecked) ModHealth(string modDir, string ver, bool includeDll)
+    {
+        var idx = RefIndex.Build(Root, Path.Combine(Root, ver), ver);
+
+        var issues = new List<ApiIssue>();
+        issues.AddRange(ModChecks.CheckXml(modDir, idx, ModTypeIndex.Build(Root, ver)));
+        issues.AddRange(ModChecks.CheckSource(modDir, idx));
+
+        var dllsChecked = 0;
+        if (includeDll)
+        {
+            foreach (var dll in Directory.EnumerateFiles(modDir, "*", SearchOption.AllDirectories)
+                         .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                                     || f.EndsWith(".rimunity", StringComparison.OrdinalIgnoreCase))
+                         .Take(40))
+            {
+                if (!dll.Contains(@"\Assemblies\", StringComparison.OrdinalIgnoreCase)) continue;
+                var name = Path.GetFileNameWithoutExtension(dll);
+                if (name.Equals("0Harmony", StringComparison.OrdinalIgnoreCase)) continue;
+                dllsChecked++;
+                issues.AddRange(ApiChecker.Check(dll, idx, ver));
+                issues.AddRange(ModChecks.CheckHarmonyTargets(dll, idx));
+            }
+        }
+
+        issues = ModChecks.Dedup(issues);
+        return (issues, issues.Count(i => i.Severity == "error"),
+            issues.GroupBy(i => i.Code).ToDictionary(g => g.Key, g => g.Count()), dllsChecked);
     }
 
     [McpServerTool, Description("把编译产物安装进目标的 Assemblies 目录，先备份同名旧 DLL 再覆盖，最后回读元数据确认可加载。必须传 confirm=true 才会真正写盘。")]
@@ -347,14 +366,29 @@ public static class BuildTools
 
             var check = ApiChecker.Check(dest, RefIndex.Build(Root, Path.Combine(Root, DefVersion), DefVersion), DefVersion);
 
+            // 「这个 DLL 是不是这个模组该有的那个」：RimWorld 只按文件名加载，名字对了就不会因为
+            // 程序集名不同而拒绝——但人会被误导（里面其实是别的工程的产物）。这里只报 warning，不拦。
+            var asmName = ModBuilder.ReadAssemblyName(dest);
+            var nameMismatch = asmName != null && !asmName.Equals(name, StringComparison.OrdinalIgnoreCase);
+            var pkg = AboutPackageId(targetModDir);
+
             return JsonSerializer.Serialize(new
             {
                 ok = true,
                 installed = dest,
                 backup,
                 sizeBytes = new FileInfo(dest).Length,
+                assemblyName = asmName,
+                fileName = name,
+                packageId = pkg,
                 postInstallMissing = check.Count,
-                note = check.Count > 0 ? "装上的 DLL 仍缺类型/成员，进游戏会炸，先回滚" : "DLL 引用在目标版本里全部能解析"
+                warnings = nameMismatch
+                    ? new[] { "assembly-name-mismatch: 文件叫 " + name + ".dll，里面的 AssemblyName 是 " + asmName
+                              + "。游戏按文件名加载不会报错，但说明装的是别的工程的产物；确认 renameTo 传对。" }
+                    : Array.Empty<string>(),
+                note = check.Count > 0
+                    ? "装上的 DLL 仍缺类型/成员，进游戏会炸，先回滚"
+                    : (nameMismatch ? "DLL 引用在目标版本里全部能解析（程序集名与文件名不一致，见 warnings）" : "DLL 引用在目标版本里全部能解析")
             }, J);
         }
         catch (Exception ex)
@@ -362,8 +396,24 @@ public static class BuildTools
             return Err("install_failed", ex.Message);
         }
     }
-    [McpServerTool, Description("批量审计整机所有模组 DLL：按文件 hash 缓存，只重查变过的那些，输出按严重度排序的清单并写一份 CSV。用于「刚更新了一批模组，哪些会炸」。第一次跑会慢（要扫上百个 DLL），之后命中缓存是秒级。")]
-    public static string audit_mods(
+    /// <summary>About.xml 里的 packageId，读不到就返回 null（只做展示，不参与判定）。</summary>
+    private static string? AboutPackageId(string modDir)
+    {
+        try
+        {
+            var about = Path.Combine(modDir, "About", "About.xml");
+            if (!File.Exists(about)) return null;
+            var doc = System.Xml.Linq.XDocument.Load(about);
+            return doc.Root?.Element("packageId")?.Value?.Trim() ?? doc.Descendants("packageId").FirstOrDefault()?.Value?.Trim();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[install] 读 About.xml 失败 {modDir}: {ex.Message}");
+            return null;
+        }
+    }
+
+    [McpServerTool, Description("批量审计整机所有模组 DLL：按文件 hash 缓存，只重查变过的那些，输出按严重度排序的清单并写一份 CSV。用于「刚更新了一批模组，哪些会炸」。第一次跑会慢（要扫上百个 DLL），之后命中缓存是秒级。")]    public static string audit_mods(
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
         [Description("只返回有问题的（默认 true）")] bool onlyProblems = true,
         [Description("返回条数上限，默认 40")] int top = 40,

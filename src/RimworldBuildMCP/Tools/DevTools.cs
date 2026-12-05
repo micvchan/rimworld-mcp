@@ -3,6 +3,7 @@ using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using ModelContextProtocol.Server;
 using RimworldBuildServer.Services;
 
@@ -326,7 +327,7 @@ public static class DevTools
 
         if (res.ExitCode != 0)
         {
-            var head = string.Join("\n", res.StdOut.Split('\n').Where(l => l.Contains(": error ")).Take(8));
+            var head = string.Join("\n", res.StdOut.Split('\n').Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"\berror CS\d{4}")).Take(8));
             return (false, res.OutputDll, new List<ApiIssue>(), head.Length > 0 ? head : "编译失败，看 stdout");
         }
 
@@ -337,7 +338,7 @@ public static class DevTools
         return (true, res.OutputDll, issues, null);
     }
 
-    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 可选启动一次冒烟。把 build_mod / install_dll / smoke_test 三步合成一次调用，并给出每步的结论。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
+    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 装完再跑一次整包体检 · check_mod → 可选启动一次冒烟。把 build_mod / install_dll / check_mod / smoke_test 合成一次调用，并给出每步的结论。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
     public static string dev_cycle(
         [Description("工程目录（模组根，或其下 Source）")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
@@ -444,6 +445,23 @@ public static class DevTools
             {
                 payload["ok"] = false;
                 payload["hint"] = backup != null ? $"回滚：把 {backup} 复制回 {dest}" : "这次没有旧 DLL 可回滚，先修 API 再重装。";
+            }
+
+            // 装完直接体检一遍：XML Class 名 / 源码反射 / Harmony 目标 / DLL 引用，省掉再单独调 check_mod
+            var health = BuildTools.ModHealth(destDir, ver, true);
+            payload["checkMod"] = new
+            {
+                ok = health.ErrorCount == 0,
+                dllsChecked = health.DllsChecked,
+                issueCount = health.Issues.Count,
+                errorCount = health.ErrorCount,
+                byCode = health.ByCode,
+                issues = health.Issues.Take(12)
+            };
+            if (health.ErrorCount > 0)
+            {
+                payload["ok"] = false;
+                payload["hint"] = "装上了但整包体检有 error（见 checkMod.issues）：这类进游戏会炸，先按类型/成员名改再装。";
             }
         }
 
@@ -881,5 +899,363 @@ public static class DevTools
         }
 
         return JsonSerializer.Serialize(payload, J);
+    }
+
+    // ------------------------------------------------------------------
+    // XML 补丁：大多数兼容性修正其实不需要 C#，只要一条 PatchOperation。
+    // 这里负责把 xpath 拼对、把文件放进 Patches/，并顺手粗扫目标 def 在不在本机。
+    // ------------------------------------------------------------------
+
+    [McpServerTool, Description("生成一个 XML PatchOperation 补丁（add / replace / insert / remove / setname），不用写 C#、不用重新编译。自动拼出指向目标 Def 的 xpath，可选 ifMod 把它包成「这个模组在场才生效」的条件补丁；同时在本机 Defs 里粗扫目标 defName 是否存在（3 秒预算，扫不完会如实说超时，不假装没找到）。")]
+    public static string new_xml_patch(
+        [Description("工程目录（模组根）")] string projectPath,
+        [Description("要改的 Def 的 defName，例如 Steel 或 MYFancyIngot")] string targetDef,
+        [Description("操作：add / replace / insert / remove / setname")] string operation,
+        [Description("Def 类型（拼 xpath 用）：ThingDef / HediffDef / RecipeDef / ResearchProjectDef 等，默认 ThingDef")] string? targetType = null,
+        [Description("要改的字段路径，相对 Def 节点，例如 statBases 或 comps 或 statBases/MarketValue")] string? field = null,
+        [Description("要写入的 XML 片段（add / replace / insert 用）；setname 时填新名字")] string? value = null,
+        [Description("完全手写 xpath（给了就不按 targetDef/field 拼）")] string? xpath = null,
+        [Description("insert 时的位置：Append（默认）或 Prepend")] string? insertPosition = null,
+        [Description("条件补丁：只有这个 packageId 的模组在场时才打，例如 brrainz.harmony")] string? ifMod = null,
+        [Description("补丁文件名（不含扩展名），默认 Patch_<目标Def>_<字段>")] string? patchName = null,
+        [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("同名文件已存在时是否覆盖，默认 false")] bool overwrite = false)
+    {
+        var ver = S(version);
+        var modRoot = ModBuilder.FindModRoot(projectPath) ?? projectPath;
+        if (!Directory.Exists(modRoot)) return Err("mod_dir_not_found", modRoot);
+
+        targetDef = (targetDef ?? "").Trim();
+        var type = string.IsNullOrWhiteSpace(targetType) ? "ThingDef" : targetType!.Trim();
+        var op = (operation ?? "").Trim().ToLowerInvariant();
+
+        var opClass = op switch
+        {
+            "add" => "PatchOperationAdd",
+            "replace" => "PatchOperationReplace",
+            "insert" => "PatchOperationInsert",
+            "remove" => "PatchOperationRemove",
+            "setname" => "PatchOperationSetName",
+            _ => ""
+        };
+        if (opClass.Length == 0)
+            return Err("unsupported_operation", "操作只支持 add / replace / insert / remove / setname。", new { operation });
+
+        var fieldPath = (field ?? "").Trim().Trim('/');
+        var xp = (xpath ?? "").Trim();
+        if (xp.Length == 0)
+        {
+            if (targetDef.Length == 0)
+                return Err("missing_target", "要么给 targetDef + field，要么直接给 xpath。");
+            if (op == "setname")
+            {
+                // setname 自己就是改 defName，字段路径没有意义
+                xp = $"Defs/{type}[defName=\"{Esc(targetDef)}\"]";
+            }
+            else
+            {
+                if (fieldPath.Length == 0)
+                    return Err("missing_field", $"{op} 需要 field（例如 statBases 或 comps）。也可以直接给 xpath。");
+                xp = $"Defs/{type}[defName=\"{Esc(targetDef)}\"]/{string.Join("/", fieldPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Esc))}";
+            }
+        }
+
+        if (op is "add" or "replace" or "insert" && string.IsNullOrWhiteSpace(value))
+            return Err("missing_value", $"{op} 需要 value（一段 XML）。");
+        if (op == "setname" && string.IsNullOrWhiteSpace(value))
+            return Err("missing_value", "setname 需要 value（新的 defName）。");
+
+        var inner = new StringBuilder();
+        inner.AppendLine($"    <Operation Class=\"{opClass}\">");
+        inner.AppendLine($"      <xpath>{Esc(xp)}</xpath>");
+        var repaired = false;
+        if (op == "setname")
+        {
+            inner.AppendLine($"      <name>{Esc(value!.Trim())}</name>");
+        }
+        else if (op != "remove")
+        {
+            var frag = NormalizeFragment(value!);
+            if (frag == null)
+                return Err("invalid_value_xml", "value 必须是合法的 XML 片段（例如 <Mass>0.8</Mass> 或 <li>Foo</li>）；闭合标签漏了也补不回来。", new { value });
+            repaired = !string.Equals(frag, value!.Trim(), StringComparison.Ordinal);
+            inner.AppendLine("      <value>");
+            foreach (var line in frag.Replace("\r\n", "\n").Split('\n'))
+                inner.AppendLine("        " + line);
+            inner.AppendLine("      </value>");
+        }
+        if (op == "insert")
+        {
+            var order = string.Equals(insertPosition, "Prepend", StringComparison.OrdinalIgnoreCase) ? "Prepend" : "Append";
+            inner.AppendLine($"      <order>{order}</order>");
+        }
+        inner.AppendLine("    </Operation>");
+
+        string body;
+        if (!string.IsNullOrWhiteSpace(ifMod))
+        {
+            // 经典条件补丁：模组不在场就整段跳过，而不是打一半报错
+            body = $"<Patch>\n  <Operation Class=\"PatchOperationFindMod\">\n    <mods>\n      <li>{Esc(ifMod!.Trim())}</li>\n    </mods>\n    <match Class=\"PatchOperationSequence\">\n      <operations>\n{inner}      </operations>\n    </match>\n  </Operation>\n</Patch>\n";
+        }
+        else
+        {
+            body = $"<Patch>\n{inner}</Patch>\n";
+        }
+
+        var name = string.IsNullOrWhiteSpace(patchName)
+            ? "Patch_" + Slug(string.Join("_", new[] { targetDef, fieldPath }.Where(s => !string.IsNullOrEmpty(s))) + (op == "remove" ? "_Remove" : ""))
+            : patchName!.Trim();
+        if (!Regex.IsMatch(name, @"^[A-Za-z0-9_\-]+$"))
+            return Err("invalid_patch_name", "补丁文件名只能字母数字下划线短横线。", new { patchName = name });
+
+        var content = ContentDir(modRoot, ver);
+        var file = Path.Combine(content, "Patches", name + ".xml");
+        var written = WriteText(file, body, overwrite);
+        if (written == null)
+            return Err("file_exists", "同名补丁已存在，确认要覆盖再传 overwrite:true。", new { file });
+
+        // 粗扫目标 def：只读路径里带 \Defs\ 的 xml，3 秒预算，扫不完就报超时
+        object scan;
+        if (targetDef.Length == 0)
+        {
+            scan = new { skipped = true, reason = "没有 targetDef（用了手写 xpath）" };
+        }
+        else
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var roots = new List<string> { Path.Combine(Root, ver, "Data"), Path.Combine(Root, ver, "Mods") };
+            var needle = $"<defName>{targetDef}</defName>";
+            var hits = new List<string>();
+            var scanned = 0;
+            var timedOut = false;
+
+            foreach (var r in roots.Where(Directory.Exists))
+            {
+                foreach (var f in Directory.EnumerateFiles(r, "*.xml", SearchOption.AllDirectories))
+                {
+                    if (sw.ElapsedMilliseconds > 3000) { timedOut = true; break; }
+                    if (!f.Contains(@"\Defs\", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Contains("/Defs/", StringComparison.OrdinalIgnoreCase)) continue;
+                    var fi = new FileInfo(f);
+                    if (fi.Length > 8 * 1024 * 1024) continue;
+                    scanned++;
+                    try
+                    {
+                        var text = File.ReadAllText(f);
+                        var i = text.IndexOf(needle, StringComparison.Ordinal);
+                        if (i < 0) i = text.IndexOf($"<defName>{targetDef}</defName>".Replace(" ", ""), StringComparison.Ordinal);
+                        if (i >= 0) { hits.Add(f); if (hits.Count >= 3) break; }
+                    }
+                    catch { /* 读不了就跳过，不因为一个坏文件中断 */ }
+                }
+                if (timedOut || hits.Count >= 3) break;
+            }
+
+            scan = new
+            {
+                found = hits.Count > 0,
+                timedOut,
+                scannedFiles = scanned,
+                elapsedMs = sw.ElapsedMilliseconds,
+                hits,
+                note = hits.Count == 0 && !timedOut
+                    ? "本机 1.x/Data 与 1.x/Mods 下没找到这个 defName：可能拼错，或它来自工坊订阅（那里没扫）。"
+                    : (timedOut ? "扫描超时，没扫完 —— 找不到不等于不存在。" : null)
+            };
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            version = ver,
+            file = written,
+            operation = opClass,
+            xpath = xp,
+            ifMod = string.IsNullOrWhiteSpace(ifMod) ? null : ifMod!.Trim(),
+            target = targetDef,
+            valueRepaired = repaired,
+            targetScan = scan,
+            note = repaired
+                ? "value 少了闭合标签，已按开标签自动补上；建议回头看一眼写入的 XML。"
+                : (op == "insert"
+                    ? "insert 的 xpath 指容器节点，order 决定塞在第一个还是最后一个。"
+                    : "补丁是加载期生效的，改完重启游戏才会看到效果。")
+        }, J);
+    }
+
+    /// <summary>补丁 value 片段必须是完整元素；只漏了闭合标签就补上，补不出来返回 null。</summary>
+    private static string? NormalizeFragment(string raw)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return null;
+        if (ParsesAsFragment(t)) return t;
+
+        var stack = new List<string>();
+        foreach (Match m in Regex.Matches(t, @"<(/?)([A-Za-z_][\w.\-:]*)([^>]*?)(/?)>"))
+        {
+            var isClose = m.Groups[1].Value == "/";
+            var selfClose = m.Groups[4].Value == "/";
+            var tag = m.Groups[2].Value;
+            if (selfClose || tag.StartsWith("?", StringComparison.Ordinal)) continue;
+            if (isClose)
+            {
+                if (stack.Count > 0 && stack[^1] == tag) stack.RemoveAt(stack.Count - 1);
+                else return null; // 闭合标签对不上，不猜
+            }
+            else stack.Add(tag);
+        }
+        if (stack.Count == 0) return null;
+
+        var sb = new StringBuilder(t);
+        for (var i = stack.Count - 1; i >= 0; i--) sb.Append("</").Append(stack[i]).Append('>');
+        var fixedUp = sb.ToString();
+        return ParsesAsFragment(fixedUp) ? fixedUp : null;
+    }
+
+    private static bool ParsesAsFragment(string frag)
+    {
+        try { XDocument.Parse("<root>" + frag + "</root>"); return true; }
+        catch { return false; }
+    }
+
+    // ------------------------------------------------------------------
+    // 贴图占位：new_def 会给出预期的 PNG 路径，缺文件是加载期报错，
+    // 所以这里直接写一张能看的占位图，让新 Def 先跑起来。
+    // ------------------------------------------------------------------
+    [McpServerTool, Description("在 Textures/<texPath>.png 写一张占位 PNG（默认 128×128，纯色加深色边框，一眼能看出是占位）。new_def 提示「缺 PNG 会在加载期报错」时用它补上，不用再去找素材。")]
+    public static string new_texture(
+        [Description("工程目录（模组根）")] string projectPath,
+        [Description("贴图路径，相对 Textures/，不带扩展名，例如 Things/Item/MYFancyIngot")] string texPath,
+        [Description("边长像素，默认 128（正方形）")] int size = 128,
+        [Description("填充色 #RRGGBB，默认 #B08D57（暗金，在物品栏里看得清）")] string? color = null,
+        [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
+        [Description("同名 PNG 已存在时是否覆盖，默认 false")] bool overwrite = false)
+    {
+        var ver = S(version);
+        var modRoot = ModBuilder.FindModRoot(projectPath) ?? projectPath;
+        if (!Directory.Exists(modRoot)) return Err("mod_dir_not_found", modRoot);
+
+        var rel = (texPath ?? "").Trim().Replace('\\', '/').Trim('/');
+        if (rel.Length == 0) return Err("missing_tex_path", "texPath 不能为空，例如 Things/Item/MYFancyIngot。");
+        if (rel.Split('/').Any(p => p is "." or ".."))
+            return Err("invalid_tex_path", "texPath 里不能有 . 或 ..。", new { texPath = rel });
+
+        var px = Math.Clamp(size, 8, 1024);
+        var (r0, g0, b0) = ParseHex(color) ?? (0xB0, 0x8D, 0x57);
+
+        var content = ContentDir(modRoot, ver);
+        var file = Path.Combine(content, "Textures", rel.Replace('/', Path.DirectorySeparatorChar) + ".png");
+        if (File.Exists(file) && !overwrite)
+            return Err("file_exists", "同名贴图已存在，确认要覆盖再传 overwrite:true。", new { file });
+
+        var bytes = BuildPlaceholderPng(px, r0, g0, b0);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, bytes);
+
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            version = ver,
+            file,
+            size = new { width = px, height = px },
+            bytes = bytes.Length,
+            texPath = rel,
+            note = "占位图能避免加载期「找不到贴图」报错，但它就是一块纯色。真素材直接覆盖同名文件即可，路径别改。"
+        }, J);
+    }
+
+    private static (byte R, byte G, byte B)? ParseHex(string? s)
+    {
+        var t = (s ?? "").Trim().TrimStart('#');
+        if (t.Length != 6 || !Regex.IsMatch(t, "^[0-9A-Fa-f]{6}$")) return null;
+        return (Convert.ToByte(t[..2], 16), Convert.ToByte(t[2..4], 16), Convert.ToByte(t[4..6], 16));
+    }
+
+    private static byte[] BuildPlaceholderPng(int size, byte r, byte g, byte b)
+    {
+        // 底色 + 深色边框 + 一条对角亮线：小尺寸下也一眼是占位，不像美术资源
+        var dark = ((byte)(r * 0.55), (byte)(g * 0.55), (byte)(b * 0.55));
+        var light = ((byte)Math.Min(255, r + 60), (byte)Math.Min(255, g + 60), (byte)Math.Min(255, b + 60));
+
+        var raw = new byte[size * (size * 4 + 1)]; // 每行前 1 字节 filter=0
+        var idx = 0;
+        for (var y = 0; y < size; y++)
+        {
+            raw[idx++] = 0;
+            for (var x = 0; x < size; x++)
+            {
+                var border = x < 2 || y < 2 || x >= size - 2 || y >= size - 2;
+                var diag = Math.Abs(x - y) <= 1;
+                var (cr, cg, cb) = border ? dark : (diag ? light : (r, g, b));
+                raw[idx++] = cr; raw[idx++] = cg; raw[idx++] = cb; raw[idx++] = 255;
+            }
+        }
+
+        byte[] compressed;
+        using (var ms = new MemoryStream())
+        {
+            using (var z = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+                z.Write(raw, 0, raw.Length);
+            compressed = ms.ToArray();
+        }
+
+        using var png = new MemoryStream();
+        png.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+
+        var ihdr = new byte[13];
+        WriteBE(ihdr, 0, (uint)size);
+        WriteBE(ihdr, 4, (uint)size);
+        ihdr[8] = 8;  // bit depth
+        ihdr[9] = 6;  // RGBA
+        WriteChunk(png, "IHDR", ihdr);
+        WriteChunk(png, "IDAT", compressed);
+        WriteChunk(png, "IEND", Array.Empty<byte>());
+        return png.ToArray();
+    }
+
+    private static void WriteBE(byte[] buf, int offset, uint value)
+    {
+        buf[offset] = (byte)(value >> 24);
+        buf[offset + 1] = (byte)(value >> 16);
+        buf[offset + 2] = (byte)(value >> 8);
+        buf[offset + 3] = (byte)value;
+    }
+
+    private static void WriteChunk(Stream s, string type, byte[] data)
+    {
+        var len = new byte[4];
+        WriteBE(len, 0, (uint)data.Length);
+        s.Write(len, 0, 4);
+        var typeBytes = System.Text.Encoding.ASCII.GetBytes(type);
+        s.Write(typeBytes, 0, 4);
+        s.Write(data, 0, data.Length);
+        var crcInput = new byte[4 + data.Length];
+        Buffer.BlockCopy(typeBytes, 0, crcInput, 0, 4);
+        Buffer.BlockCopy(data, 0, crcInput, 4, data.Length);
+        var crc = new byte[4];
+        WriteBE(crc, 0, Crc32(crcInput));
+        s.Write(crc, 0, 4);
+    }
+
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            var c = n;
+            for (var k = 0; k < 8; k++)
+                c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        return table;
+    }
+
+    private static uint Crc32(byte[] data)
+    {
+        var c = 0xFFFFFFFFu;
+        foreach (var bt in data) c = CrcTable[(c ^ bt) & 0xFF] ^ (c >> 8);
+        return c ^ 0xFFFFFFFFu;
     }
 }

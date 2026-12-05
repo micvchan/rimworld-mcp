@@ -1090,7 +1090,7 @@ internal static class LoadoutTools
     // 免得 agent 在同一件事上看到两套口径、也免得两个写入口来回覆盖同一份 ModsConfig。
 
     [McpServerTool(Name = "interop_status", ReadOnly = true, Idempotent = true),
-     Description("看本服务与其它 RimWorld MCP 的能力分工：按「加载顺序排序 / 排序审计 / 存档兼容 / packageId 顶替 / 日志归因 / Def 检索 / Patch 求值 / C# API / 模组构建 / 运行期控制」十项列出各自负责的工具，以及哪些工具已按 _State\\mcp-interop.json 让位给别人（被让位的工具不会出现在 tools/list 里）。回答「这个活该用哪个 MCP」时先看这个。")]
+     Description("看本服务与其它 RimWorld MCP 的能力分工：按「加载顺序排序 / 排序审计 / 存档兼容 / packageId 顶替 / 日志归因 / Def 检索 / Patch 求值 / C# API / 模组构建 / 开发脚手架 / XML 补丁生成 / 贴图占位 / 运行期控制」十三项列出各自负责的工具，以及哪些工具已按 _State\\mcp-interop.json 让位给别人（被让位的工具不会出现在 tools/list 里）。回答「这个活该用哪个 MCP」时先看这个。")]
     public static string InteropStatus()
     {
         var shadows = McpInterop.Shadows();

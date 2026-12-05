@@ -150,8 +150,17 @@ public static class McpInterop
             ("模组构建 / 安装",
                 new[] { "build_mod", "install_dll", "check_mod", "audit_mods", "diagnose" },
                 new[] { "rimworld-mod-mcp（构建 + 隔离测试）", "RimWorldForge（Def 索引 + 静态校验）" }),
+            ("开发脚手架（新模组 / Def / Comp / Harmony 补丁 / 开发循环）",
+                new[] { "scaffold_mod", "new_def", "new_comp", "new_patch", "dev_cycle" },
+                new[] { "无同类：邻居 MCP 都读现成的 Def 与补丁，不生成骨架" }),
+            ("XML 补丁生成（PatchOperation）",
+                new[] { "new_xml_patch" },
+                new[] { "RimArcho get_patches（读现有补丁并按加载顺序模拟求值，只读不生成）", "Subcore（合并求值，最接近游戏真实结果）" }),
+            ("贴图占位（生成占位 PNG）",
+                new[] { "new_texture" },
+                new[] { "RimArcho manage_textures（处理已有贴图）。两者不重叠：本服务只生成占位图让新 Def 能加载，不编辑已有贴图，两边并存。" }),
             ("运行期控制（在游戏里干活）",
-                new string[] { },
+                new[] { "game_status", "game_launch", "game_stop", "smoke_test" },
                 new[] { "pardeike/RimBridgeServer（48★，游戏内 MCP）", "rakanssh/rimcp（80+ 工具）", "mushroomTW/RimAgent" })
         };
 
