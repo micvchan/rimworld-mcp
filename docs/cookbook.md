@@ -194,3 +194,29 @@ dev_cycle { "projectPath": "<mod>", "confirm": true }
 ```
 
 Compiles, installs into that version's `Assemblies` with the old DLL backed up, and reports one verdict per stage. Add `"launch": true` to finish with a smoke run. Drop `confirm` and it only prints the plan — and a compile error stops before anything is written, so a running game never gets a half-copied DLL.
+
+The last stage is the whole-package check, so the reply tells you whether the DLL you just installed is loadable; you do not need a separate `check_mod` call afterwards.
+
+## "My new Def loads red because the texture is missing"
+
+```text
+new_texture { "projectPath": "<mod>", "texPath": "Things/Item/MyIngot" }
+```
+
+Writes a 128×128 placeholder PNG where the Def expects it, so the thing loads while you look for real art. It only writes placeholders; existing textures are never touched.
+
+```text
+new_xml_patch { "projectPath": "<mod>", "op": "add", "targetDef": "Steel", "xpath": "statBases/StuffEffectMultiplierArmor", "value": "<li>1.2</li>" }
+```
+
+An XML patch needs neither C# nor a rebuild: the xpath is built for you, `op` covers add / replace / insert / remove / setname, and `ifMod` wraps it as "only when that mod is present". Rules that are easy to get wrong by hand are handled: a `value` fragment missing its closing tag is repaired (and reported as `valueRepaired`), a fragment whose closing tags disagree is refused with `invalid_value_xml`, and an existing file is never overwritten — `file_exists` comes back instead.
+
+## "My project has several csproj and the build output is wrong"
+
+```text
+build_mod { "projectPath": "<mod>/Source/Loadout/Loadout.csproj", "version": "1.7" }
+```
+
+Pointing at the `.csproj` (or passing `projectFile`) makes the build follow the project definition — only the files `<Compile>` lists, named after `<AssemblyName>`, referencing each `<HintPath>`. A directory-only build packs every `.cs` into one DLL, which in a multi-project layout means the CLI's `Program.Main` ships inside the game assembly: it compiles and is still the wrong artifact.
+
+The reply is meant to be checked rather than trusted: `sources[]` should not contain the CLI's entry point, `assemblyName` should be what `About` expects, `references[]` should include the game's own assemblies. With several csproj in one folder and none named, the tool warns `multiple-projects` and falls back to the old behaviour instead of choosing for you.

@@ -22,7 +22,34 @@
 
 ## [Unreleased]
 
-### 新增 — stdio→HTTP 桥，让 RimArcho 和另外三个并排站
+### 修复 — `build_mod` 现在认 `.csproj`，多工程布局不会再编出错的产物
+
+改之前它只看目录：「`Source` 下有几个 `.cs` 就全编成一个 DLL」，产物名取模组目录名。四工程布局（游戏程序集 / CLI / 两个共享库，后两个被两边同时 `Include`）按这条规则编出来，`Program.Main` 和整套自检代码会一起进游戏程序集——编得过，但装进游戏是错的产物；名字也是 `MicvChanLoadout.dll`，跟 `About` 要的 `Loadout.dll` 对不上。
+
+- **按工程定义编**：新增 `projectFile` 参数，`projectPath` 直接传 `.csproj` 也认。读 `<Compile Include/Remove>`（含 `..\Other\*.cs` 这类相对通配）、`<AssemblyName>`、`<Reference>/<HintPath>`（`$(GameDir)` 展开成本次的真实游戏目录，其余 MSBuild 属性只落警告、不猜）。没写 `<Compile>` 且 `EnableDefaultCompileItems != false` 的工程按目录递归取，老工程一行不用改。
+- **目录下有多个 csproj 又没指定**：落 `multiple-projects` 警告并退回目录直编，把「这样编出来是错的」写在返回里，而不是替人挑一个。
+- **返回能自己核对**：`assemblyName` / `projectFile` / `sources[]`（相对模组根）/ `references[]` / `buildWarnings[]`，不用另写脚本查 IL。
+- **引用集不再硬编码十来个文件名**：默认吃全量 .NET 参考程序集（`packs\Microsoft.NETCore.App.Ref\<ver>\ref\net*`，找不到退到 `shared\Microsoft.NETCore.App\<ver>`，取最高版本），再用游戏自带的 `Assembly-CSharp` / `UnityStubs` 一类覆盖同名项。原先 `using System.Text.Json` 就 CS0234，还得靠 `extraRefs` 一轮轮补 `System.Text.Private.Xml.Linq` 这种实现程序集。
+- **`extraRefs` 写错不再静默**：路径不存在落 `missing-refs` 警告——扫描失败不等于扫描干净。
+
+实测（装载台 `Loadout.csproj`，1.7）：18 个源文件（自有 6 + `Loadout.Sort` 8 + `Loadout.Publish` 4，一个 `Loadout.Cli` 的都没有）、`assemblyName: Loadout`、241 个引用、`exitCode: 0`，产物引用表里正好是 `Assembly-CSharp` / `UnityStubs` / `com.rlabrecque.steamworks.net` / `0Harmony` / `System.Text.Json` / `System.Private.Xml.Linq`。无 csproj 的老工程（`MicvChan17Compat`）与「目录下两个 csproj」两条回归也都跑过。
+
+自己踩的两个坑一并记下，免得再犯：一是「游戏根目录 `*.dll` 全量引用」会把 `zlib.dll`、`steam_api64.dll` 这类原生库喂给 csc，`error CS0009: PE 映像不包含 Managed 中继资料`，一次 270 个引用全废——现在先过一遍 PE 头，只收带元数据的托管程序集；二是 ref pack 的实际布局是 `<ver>\ref\net10.0`，直接扫 `<ver>` 只会扫到 `analyzers` / `data`，落回共享运行时目录，又把 `coreclr.dll`、`clrjit.dll` 当引用引进去。
+
+### 新增 — `new_xml_patch` / `new_texture`：不写 C# 也能加内容
+
+`new_xml_patch` 生成 XML `PatchOperation`（add / replace / insert / remove / setname），xpath 自动拼，`ifMod` 可包成「这个模组在场才生效」，同名文件默认不覆盖。`value` 传了不闭合的片段（`<li>Manufactured`）以前会写出 `<li>Manufactured</value>` 这种非法 XML，补丁加载直接解析失败；现在先试解析，不合法就按标签栈只补缺的闭合，补完再验一遍，闭标签对不上（`<li>A</b>`）返回 `invalid_value_xml`，补过的在返回里标 `valueRepaired: true`。
+
+`new_texture` 在 `Textures/<texPath>.png` 写一张 128×128 占位图，让新 Def 先能加载。只生成占位图，不碰已有贴图——和 RimArcho 的 `manage_textures` 两边并存，`interop_status` 里写明了分工。
+
+### 变更 — `dev_cycle` 装完就体检，`install_dll` 认得出「这不是这个模组的 DLL」
+
+- `dev_cycle` 装完机追加一次整包体检（与 `check_mod` 同一套实现），有 error 就把 `ok` 置 false 并给下一步，不用装完再单独调一次体检。
+- `install_dll` 装完读 DLL 的 `AssemblyName`，与文件名不一致给 `assembly-name-mismatch`。**没有**按 packageId 比：packageId 和程序集名不是一对一（`micvchan.loadout` 对 `Loadout`），硬比必然天天误报；`About.xml` 的 packageId 只列出来给人看。
+- `interop_status` 的能力表从十项扩到十三项：「运行期控制」补上 `game_status` / `game_launch` / `game_stop` / `smoke_test`，新增「开发脚手架」「XML 补丁生成」「贴图占位」三行，新工具不再是无主之地。
+- csc 报错计数改为认 `error CS\d{4}` 本身：中文/繁体环境下本地化输出不带 `文件 : ` 前缀，旧写法会把 270 条 `error CS0009` 数成 0 条，`ok` 是 false 而 `errors` 是 0，自相矛盾。
+
+### 新增 — 一个 stdio→HTTP 桥，让 RimArcho 能坐在另外三个旁边
 
 RimArcho 只有一种传输：`archo mcp`，stdio。只认 URL 的客户端用不了；另起一个 MCP 服务去包它，又等于把 Archo 已经声明过的工具重写一遍。`RimworldStdioBridge` 的做法相反：把下游二进制拉成子进程，以 MCP 客户端身份连上，把 `tools/list` 每条原样镜像到本机——名字、描述、`inputSchema` 都不动，参数和结果逐字转发。对 `archo.exe mcp`（1.1.7）实测：`:8814` 上列出 30 个工具，`guide` 通过桥返回了它那 1476 字符的主题索引。
 

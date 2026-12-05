@@ -194,3 +194,29 @@ dev_cycle { "projectPath": "<模组>", "confirm": true }
 ```
 
 编译 → 装进该版本的 `Assemblies`（旧 DLL 自动备份）→ 每一阶段给一条结论。加 `"launch": true` 就顺带跑一次冒烟。不传 `confirm` 只打印计划；编译失败会停在编译，不会把在跑的游戏写出半份 DLL。
+
+最后一阶段是整包体检，所以返回里直接告诉你刚装进去的这个 DLL 能不能加载，不用装完再单独调一次 `check_mod`。
+
+## 「新加的 Def 在游戏里是红字，说缺贴图」
+
+```text
+new_texture { "projectPath": "<模组>", "texPath": "Things/Item/MyIngot" }
+```
+
+在 Def 期望的位置写一张 128×128 占位 PNG，先把东西跑起来，真素材慢慢找。只写占位图，已有贴图一概不碰。
+
+```text
+new_xml_patch { "projectPath": "<模组>", "op": "add", "targetDef": "Steel", "xpath": "statBases/StuffEffectMultiplierArmor", "value": "<li>1.2</li>" }
+```
+
+XML 补丁不用写 C#、不用重新编译：xpath 自动拼，`op` 覆盖 add / replace / insert / remove / setname，`ifMod` 包成「这个模组在场才生效」。手写最容易错的几处它都兜了：`value` 少个闭合标签会被补齐（返回里标 `valueRepaired`），闭合标签对不上直接拒（`invalid_value_xml`），同名文件不覆盖、回 `file_exists`。
+
+## 「我的工程有好几个 csproj，编出来的产物是错的」
+
+```text
+build_mod { "projectPath": "<模组>/Source/Loadout/Loadout.csproj", "version": "1.7" }
+```
+
+指到 `.csproj`（或用 `projectFile` 参数）就按工程定义编：只编 `<Compile>` 列的源文件、按 `<AssemblyName>` 命名产物、按各个 `<HintPath>` 引程序集。只给目录的话是「目录下所有 `.cs` 编成一个 DLL」，多工程布局下 CLI 的 `Program.Main` 会一起进游戏程序集——编得过，产物还是错的。
+
+返回的东西是用来核对的，不是用来相信的：`sources[]` 里不该有 CLI 的入口、`assemblyName` 该等于 `About` 期望的那个、`references[]` 里该有游戏自带的程序集。一个目录下有多个 csproj 又没指定的话，工具给 `multiple-projects` 警告并退回老行为，不替你挑。

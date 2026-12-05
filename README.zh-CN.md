@@ -106,7 +106,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `save_upgrade` | 旧存档迁移：改 `gameVersion`、重绑老 `packageId`、备份、回读校验 |
 | `save_format` | 判定存档编码（zstd / gzip / zip / 明文 XML），指出哪个已启用模组在压缩它，以及发给没装那个模组的人会怎样 |
 | `save_plain` | 把存档解压成纯文本副本，交给没装压缩模组的玩家也能读；原文件不动，输出会再读一遍作为证明 |
-| `interop_status` | 看这套 MCP 与邻居的分工：十项能力各由谁负责，以及哪些工具已按 `_State/mcp-interop.json` 让位（让位的不会出现在 `tools/list`）。回答「这活该用哪个 MCP」先看它 |
+| `interop_status` | 看这套 MCP 与邻居的分工：十三项能力各由谁负责，以及哪些工具已按 `_State/mcp-interop.json` 让位（让位的不会出现在 `tools/list`）。回答「这活该用哪个 MCP」先看它 |
 | `set_interop` | 登记或撤销让位：`shadow` 传工具名（逗号分隔），`by` 写提供方（如 `ToumanLin/RimArcho`），`reason` 写为什么它更合适；`unshadow` 恢复。写入 `_State/mcp-interop.json`，立即生效。必须 `confirm=true` |
 | `full_check` | 一键体检：排序 + packageId 顶替 + 内容指纹 + 最新存档，四件事一次调用，返回 `level`（`blocking` / `review` / `clean`）、分段摘要和排好序的下一步。开排查先跑它，不用逐个问。`deep` 给 `defs` / `patches` / `both` 就并上 `save_defs`（存档 Def 对账，约 10 秒）和/或 `patch_overlap`（补丁重叠，约 3 秒），默认 `off` |
 | `check_assets` | 贴图引用核对：索引原版资产（`Assets.zip`，含各 DLC）与所有启用模组的 `Textures`，扫 Defs 里的 `texPath` / `texturePath`，报缺文件、大小写不符、0 字节、多个模组提供同一张图，并按模组汇总。缺图在游戏里就是粉图/白图 |
@@ -122,10 +122,10 @@ dotnet build -c Release src/RimworldBuildMCP
 | --- | --- |
 | `config` | 自检：报告解析到的所有路径与环境变量 |
 | `list_projects` | 列出本机带源码的模组工程，标出源码是否比已装 DLL 新 |
-| `build_mod` | 编译。默认**不执行**工程里的 `build.ps1`（那是任意代码），走 SDK 的 csc 直编；确实要跑项目脚本时显式授权 |
+| `build_mod` | 编译。默认**不执行**工程里的 `build.ps1`（那是任意代码），走 SDK 的 csc 直编；确实要跑项目脚本时显式授权。给 `projectFile`（或 `projectPath` 直接传 `.csproj`）就按工程定义编：只编 `<Compile>` 列的源文件、按 `<AssemblyName>` 命名产物、按 `<HintPath>` 引程序集——多工程布局必须走这条路，否则 CLI 的 `Main` 会一起被塞进游戏 DLL。返回 `assemblyName` / `sources` / `references` / `buildWarnings` 供自己核对。目录下有多个 csproj 又没指定时给 `multiple-projects` 警告并回退老行为。引用默认吃全量 .NET 参考程序集（`packs\...\ref\net*`，退到共享运行时目录，只挑托管程序集），再被游戏程序集覆盖；`extraRefs` 填了不存在的路径会落 `missing-refs` 警告，不再静默跳过 |
 | `api_check` | 检查一个 DLL 引用的类型 / 成员 / 签名在目标版本是否还存在 |
 | `check_mod` | 整包体检，不需要先编译：XML 的 Class、源码里的反射、Harmony 目标 |
-| `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读复检 |
+| `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读引用复检；并比对文件名与该 DLL 的 `AssemblyName`，不一致给 `assembly-name-mismatch` 警告（`About.xml` 的 packageId 顺带列出来参考——packageId 与程序集名不是一对一，不比） |
 | `type_info` | 查目标版本里某类型是否存在、有哪些成员（含参数个数与参数类型） |
 | `audit_mods` | 批量审计某个版本下所有模组的 DLL，按 SHA-256 缓存，只重查变过的 |
 | `diagnose` | 从报错文本或日志里抓类型名，报告谁定义了它、谁引用了它 |
@@ -136,6 +136,12 @@ dotnet build -c Release src/RimworldBuildMCP
 | `smoke_test` | 完整一次：已有实例就拒绝 → 启动 → 盯日志增量 → 给 `pass` / `warn` / `fail_fast` |
 | `game_stop` | 先正常关闭，实在不行再强杀（`force` 必须和 `confirm` 一起显式给） |
 | `scaffold_mod` | 生成一个**第一次就能被 `build_mod` 编过**的模组骨架：带 packageId 校验的 `About.xml`、`LoadFolders.xml`、各版本目录、Harmony 启动类、`.gitignore`、README |
+| `dev_cycle` | 一键开发循环：编译 → 装进该版本的 `Assemblies`（旧 DLL 自动备份）→ 装完再跑一次整包体检 → 可选冒烟。不传 `confirm` 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写出半份 DLL。返回里带 `checkMod`，不用装完再单独调一次体检 |
+| `new_def` | 生成 Def 的 XML 骨架到该版本的 `Defs` 子目录，并写一份 `DefInjected` 语言条目。支持 ThingDef / HediffDef / RecipeDef / ThoughtDef / TraitDef / IncidentDef；生成的是能加载的最小结构，数值和贴图仍要按设计改，同时回一条该 Def 期望的贴图路径 |
+| `new_comp` | 生成一个 ThingComp：`CompXxx` 子类 + `CompProperties_Xxx`，按需编译验证，并在 `Docs` 下留一段可直接粘进 ThingDef 的 `<comps>` 示例 |
+| `new_patch` | 生成 Harmony 补丁类骨架（prefix / postfix / transpiler），目标用**字符串**写，不必先引用对方 DLL；生成后默认编译并跑与 `api_check` 同一套目标解析，目标名拼错当场报 `harmony_missing_member` |
+| `new_xml_patch` | 生成 XML `PatchOperation` 补丁（add / replace / insert / remove / setname），不写 C#、不重新编译。自动拼指向目标 Def 的 xpath，可选 `ifMod` 包成「这个模组在场才生效」；`value` 传了不闭合片段会补齐并回报 `valueRepaired`，闭标签对不上直接拒（`invalid_value_xml`）。同名文件默认不覆盖，回 `file_exists` |
+| `new_texture` | 在 `Textures/<texPath>.png` 写一张占位 PNG（默认 128×128，纯色加深色边框，一眼能看出是占位）。`new_def` 提示「缺 PNG 会在加载期报错」时用它补上，不用先去找素材。只生成占位图，不编辑已有贴图 |
 
 [![audit_mods 输出](docs/images/audit-mods.png)](docs/images/audit-mods.png)
 

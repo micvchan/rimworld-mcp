@@ -20,6 +20,33 @@ Nothing is published until there is a build worth someone's download, and the de
 
 ## [Unreleased]
 
+### Fixed — `build_mod` understands `.csproj`, so a multi-project layout no longer builds the wrong artifact
+
+It used to look only at directories: every `.cs` under `Source` became one DLL, named after the mod folder. In a four-project layout (the game assembly, a CLI, and two shared libraries that both sides `Include`), that rule packs `Program.Main` and the whole self-check suite into the game assembly — it compiles, but what lands in the game is wrong. The name came out as `MicvChanLoadout.dll` too, while `About` asks for `Loadout.dll`.
+
+- **Build from the project definition**: a new `projectFile` argument, and a `.csproj` passed as `projectPath` is accepted directly. It reads `<Compile Include/Remove>` (relative globs like `..\Other\*.cs` included), `<AssemblyName>`, and `<Reference>/<HintPath>` (`$(GameDir)` is expanded to this run's real game directory; any other MSBuild property only raises a warning rather than being guessed). Projects with no `<Compile>` and `EnableDefaultCompileItems != false` fall back to the recursive directory scan, so old projects need no change.
+- **Several csproj and none named**: a `multiple-projects` warning plus the old directory behaviour, with "the artifact is wrong this way" said in the reply instead of picking one for you.
+- **The reply is checkable**: `assemblyName` / `projectFile` / `sources[]` (relative to the mod root) / `references[]` / `buildWarnings[]`, so no separate IL script is needed.
+- **References are no longer a dozen hard-coded file names**: the full .NET reference set comes first (`packs\Microsoft.NETCore.App.Ref\<ver>\ref\net*`, falling back to `shared\Microsoft.NETCore.App\<ver>`, newest version), then the game's own `Assembly-CSharp` / `UnityStubs` and friends override by file name. `using System.Text.Json` used to be CS0234 and took rounds of `extraRefs` to add implementation assemblies like `System.Private.Xml.Linq`.
+- **A wrong `extraRefs` path is no longer silent**: it raises `missing-refs` — a failed scan is not a clean scan.
+
+Measured on the loadout's `Loadout.csproj` (1.7): 18 sources (6 of its own, 8 from `Loadout.Sort`, 4 from `Loadout.Publish`, and not one from `Loadout.Cli`), `assemblyName: Loadout`, 241 references, `exitCode: 0`, and the artifact references exactly `Assembly-CSharp` / `UnityStubs` / `com.rlabrecque.steamworks.net` / `0Harmony` / `System.Text.Json` / `System.Private.Xml.Linq`. The no-csproj regression (`MicvChan17Compat`) and the two-csproj directory case were both run as well.
+
+Two self-inflicted detours are worth recording: referencing every `*.dll` in the game root fed `zlib.dll` and `steam_api64.dll` to csc, which answered `error CS0009: PE image does not contain managed metadata` for all 270 references — it now checks the PE header and takes only assemblies with metadata. And the ref pack really lives at `<ver>\ref\net10.0`; scanning `<ver>` finds only `analyzers` / `data`, falls back to the shared runtime directory, and drags `coreclr.dll` / `clrjit.dll` in as references.
+
+### Added — `new_xml_patch` and `new_texture`: content without writing C#
+
+`new_xml_patch` writes an XML `PatchOperation` (add / replace / insert / remove / setname), builds the xpath for you, optionally wraps it in `ifMod` as "only when that mod is present", and leaves an existing file alone. An unclosed `value` fragment (`<li>Manufactured`) used to produce `<li>Manufactured</value>` — invalid XML that fails patch loading outright; it is now parsed first, repaired by tag stack when only closings are missing, re-validated, and reported as `valueRepaired: true`. Closing tags that disagree (`<li>A</b>`) return `invalid_value_xml`.
+
+`new_texture` writes a 128×128 placeholder PNG at `Textures/<texPath>.png` so a new Def loads. It only generates placeholders and never edits existing textures — it coexists with RimArcho's `manage_textures`, and `interop_status` states that split.
+
+### Changed — `dev_cycle` checks the install, `install_dll` knows "this is not that mod's DLL"
+
+- `dev_cycle` now runs the whole-package check after installing (same implementation as `check_mod`); any error sets `ok` false and gives the next step, so the check is no longer a separate call.
+- `install_dll` reads the DLL's `AssemblyName` and warns `assembly-name-mismatch` when it differs from the file name. It does **not** compare against packageId: packageId and assembly name are not one-to-one (`micvchan.loadout` vs `Loadout`), so that comparison would fire every day for nothing. `About.xml`'s packageId is only shown.
+- `interop_status` grew from ten capabilities to thirteen: "runtime control" now lists `game_status` / `game_launch` / `game_stop` / `smoke_test`, and three rows were added for dev scaffolding, XML patch generation and texture placeholders, so the new tools are no longer unclaimed land.
+- csc error counting now matches `error CS\d{4}` itself: localised output omits the `file : ` prefix, and the old rule counted 270 `error CS0009` lines as zero — `ok: false` next to `errors: 0`, contradicting itself.
+
 ### Added — a stdio→HTTP bridge, so RimArcho can sit beside the other three
 
 RimArcho ships one transport: `archo mcp`, stdio. A URL-only client cannot use that, and forking a second MCP server to wrap it would have meant re-declaring tools that Archo already declares. `RimworldStdioBridge` instead starts the downstream binary as a child, connects as an MCP client, and mirrors each `tools/list` entry verbatim — same name, description and `inputSchema` — forwarding arguments and results unchanged. Measured against `archo.exe mcp` (1.1.7): 30 tools listed on `:8814`, `guide` returning its 1,476-character topic index through the bridge.
