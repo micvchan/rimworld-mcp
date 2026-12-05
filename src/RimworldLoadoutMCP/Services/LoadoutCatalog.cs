@@ -64,6 +64,34 @@ public sealed class LoadoutCatalog
     public static string ModsConfigPathFor(string root, string version) =>
         Path.Combine(root, version + "-SaveData", "Config", "ModsConfig.xml");
 
+    /// <summary>
+    /// 游戏数据目录（Config / Saves 的父目录）。最近一次启动带 <c>-savedatafolder</c> 就是那个目录，
+    /// 不带就是 LocalLow\...\RimWorld by Ludeon Studios。Saves 也按这条走，否则会一直读
+    /// &lt;root&gt;\&lt;ver&gt;-SaveData 里那份过期镜像，报出一个你根本没在玩的存档。
+    /// </summary>
+    public static string GameDataDir(string root, string version)
+    {
+        var mirror = Path.Combine(root, version + "-SaveData");
+        var cfg = LoadoutAnalyzer.ConfigPathOfLastLaunch(root, version);
+        if (string.IsNullOrEmpty(cfg)) return mirror;
+        var dir = Path.GetDirectoryName(Path.GetDirectoryName(cfg));
+        return !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? dir : mirror;
+    }
+
+    /// <summary>
+    /// 游戏真正会读的那份 ModsConfig。带 <c>-savedatafolder</c> 启动时在存档目录下，不带时在
+    /// LocalLow\...\Config。只按约定猜 &lt;root&gt;\&lt;ver&gt;-SaveData 会在「不带参数启动过」的机器上
+    /// 读到一份过期镜像：体检全绿、进游戏还是旧顺序。
+    /// </summary>
+    public static string ResolveModsConfigPath(string root, string version)
+    {
+        var mirror = ModsConfigPathFor(root, version);
+        var last = LoadoutAnalyzer.ConfigPathOfLastLaunch(root, version);
+        if (string.IsNullOrEmpty(last)) return mirror;
+        if (File.Exists(last)) return last;
+        return File.Exists(mirror) ? mirror : last;
+    }
+
     public ModMeta? ByPackage(string pkg) =>
         Mods.FirstOrDefault(m => string.Equals(m.PackageId, pkg, StringComparison.OrdinalIgnoreCase));
 
@@ -78,7 +106,7 @@ public sealed class LoadoutCatalog
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var catalog = new LoadoutCatalog { Version = version, Root = Path.GetFullPath(root) };
-        catalog.ModsConfigPath = ModsConfigPathFor(root, version);
+        catalog.ModsConfigPath = ResolveModsConfigPath(root, version);
 
         var activeIds = ReadActiveIds(catalog.ModsConfigPath, out var cfgVersion);
         catalog.ActiveIds.AddRange(activeIds);

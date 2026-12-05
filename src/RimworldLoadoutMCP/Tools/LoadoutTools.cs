@@ -135,7 +135,7 @@ internal static class LoadoutTools
         [Description("项目根目录；不传则按 RIMWORLD_ROOT 或自动探测解析")] string? root = null)
     {
         var r = Root(root);
-        var savesDir = Path.Combine(r, version + "-SaveData", "Saves");
+        var savesDir = Path.Combine(LoadoutCatalog.GameDataDir(r, version), "Saves");
         if (string.IsNullOrWhiteSpace(path))
         {
             if (!Directory.Exists(savesDir))
@@ -851,7 +851,7 @@ internal static class LoadoutTools
         var target = path?.Trim() ?? "";
         if (target.Equals("latest", StringComparison.OrdinalIgnoreCase))
         {
-            var dir = Path.Combine(r, $"{ver}-SaveData", "Saves");
+            var dir = Path.Combine(LoadoutCatalog.GameDataDir(r, ver), "Saves");
             if (!Directory.Exists(dir)) return Json(new { error = "saves_not_found", dir });
             var f = new DirectoryInfo(dir).GetFiles("*.rws").OrderByDescending(x => x.LastWriteTimeUtc).FirstOrDefault();
             if (f == null) return Json(new { error = "no_save_file", dir });
@@ -859,7 +859,7 @@ internal static class LoadoutTools
         }
         else if (!string.IsNullOrWhiteSpace(target) && !target.Contains('\\') && !target.Contains('/'))
         {
-            target = Path.Combine(r, $"{ver}-SaveData", "Saves", target.EndsWith(".rws") ? target : target + ".rws");
+            target = Path.Combine(LoadoutCatalog.GameDataDir(r, ver), "Saves", target.EndsWith(".rws") ? target : target + ".rws");
         }
 
         if (string.IsNullOrWhiteSpace(target) || !File.Exists(target))
@@ -959,7 +959,7 @@ internal static class LoadoutTools
 
     private static string? LatestSave(string r, string version)
     {
-        var savesDir = Path.Combine(r, version + "-SaveData", "Saves");
+        var savesDir = Path.Combine(LoadoutCatalog.GameDataDir(r, version), "Saves");
         if (!Directory.Exists(savesDir)) return null;
         return new DirectoryInfo(savesDir).GetFiles("*.rws")
             .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;

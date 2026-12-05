@@ -31,6 +31,16 @@ Nothing is published until there is a build worth someone's download, and the de
 
 Measured on the loadout (1.7): `dev_cycle` without `projectFile` → `method: refused`, `refused-multiple-projects`, nothing installed; with `Loadout.csproj` → 18 sources, `assemblyName: Loadout`, 101,888 B installed, `packageId: micvchan.loadout`, no mismatch, `checkMod` clean. An `extraRefs` path that does not exist → `missing-refs` warning and the compile still succeeds. The no-csproj regression (`DevProbePatch`) still takes the directory path: one source, 241 references.
 
+### Fixed — installs now trim their own old backups (newest 3 kept)
+
+Every `install_dll` / `dev_cycle` run leaves a `<name>.dll.bak_yyyyMMdd_HHmmss` in `Assemblies` and nothing ever removed them: a few dozen installs later, "roll back to which one" is a guess against timestamps. The install now prunes as it goes, keeping the newest 3.
+
+- New `Services/BackupPruner.cs`, matching only backups of **the DLL just installed** (`^<name>\.dll\.bak_\d{8}_\d{6}$`): other DLLs' backups in the same folder, hand-renamed `.bak` files and `deps.json` are untouched.
+- Ordering uses the timestamp **in the file name**, not `LastWriteTime` — copying a file refreshes the write time, while the name records when the backup was taken.
+- The reply reports `prunedBackups` / `keptBackups`, so what went and what stayed is stated rather than implied. A failed delete does not throw (the install already succeeded); it raises `prune-failed` / `pruneWarning`. The keep-count of 3 matches the default in `MicvChanLoadout\Tools\prune-backups.ps1`, so whether that script still runs makes no difference to correctness.
+
+Measured on the loadout (1.7): three installs in a row took the backup count 2 → 4 → trimmed to 3, `prunedBackups` naming the removed `Loadout.dll.bak_…` each time, ending at `3 .bak_ files + the current DLL` with `Loadout.deps.json` intact; `dev_cycle` goes through the same path and prunes too.
+
 ## [0.7.0] — 2026-12-05
 
 > **Archive note**: this version's "several csproj and none named → `multiple-projects` warning plus the old directory behaviour" was superseded by 0.7.1: it is now refused outright (`exitCode -4` / `method refused`). The directory-built artifact loads and passes the health check while carrying the CLI's `Main` into the game assembly — a silent wrong result, not something to keep.

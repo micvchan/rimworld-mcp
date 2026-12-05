@@ -341,7 +341,7 @@ public static class DevTools
         return (true, res.OutputDll, issues, null);
     }
 
-    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 装完再跑一次整包体检 · check_mod → 可选启动一次冒烟。把 build_mod / install_dll / check_mod / smoke_test 合成一次调用，并给出每步的结论。多工程布局要传 projectFile：目录下有不止一个 csproj 又没指定时直接拒绝编译，不去猜——错产物能装进游戏、跑起来也不报错，比编译失败难发现得多。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
+    [McpServerTool, Description("一键开发循环：编译 → 装进对应版本的 Assemblies（旧 DLL 自动备份）→ 装完再跑一次整包体检 · check_mod → 可选启动一次冒烟。把 build_mod / install_dll / check_mod / smoke_test 合成一次调用，并给出每步的结论。多工程布局要传 projectFile：目录下有不止一个 csproj 又没指定时直接拒绝编译，不去猜——错产物能装进游戏、跑起来也不报错，比编译失败难发现得多。装完把这只 DLL 的旧备份收到最近 3 个。不传 confirm 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写坏。")]
     public static string dev_cycle(
         [Description("工程目录（模组根，或其下 Source），也可以直接传 .csproj 路径")] string projectPath,
         [Description("游戏版本：1.6 或 1.7，默认 1.7")] string? version = null,
@@ -463,6 +463,8 @@ public static class DevTools
             var check = ApiChecker.Check(dest, RefIndex.Build(Root, Path.Combine(Root, ver), ver), ver);
             // 装进去的是谁的 DLL：文件名与元数据里的 AssemblyName 对一眼，错产物至少留个痕迹
             var asmName = ModBuilder.ReadAssemblyName(dest);
+            // 每装一次留一个 .bak_，不收就堆成山
+            var prune = BackupPruner.Prune(dest);
             var installPayload = new Dictionary<string, object?>
             {
                 ["installed"] = dest,
@@ -471,11 +473,14 @@ public static class DevTools
                 ["assemblyName"] = asmName,
                 ["packageId"] = BuildTools.AboutPackageId(targetDir),
                 ["missing"] = check.Count,
+                ["prunedBackups"] = prune.Removed,
+                ["keptBackups"] = prune.KeptNames,
                 ["note"] = check.Count > 0 ? "装上的 DLL 仍有缺类型/成员，进游戏会炸" : "引用全部能解析"
             };
             if (asmName != null && !string.Equals(asmName, Path.GetFileNameWithoutExtension(dest), StringComparison.OrdinalIgnoreCase))
                 installPayload["warning"] = "assembly-name-mismatch: 文件叫 " + Path.GetFileName(dest) + "，里面的 AssemblyName 是 " + asmName
                     + "。确认装的是这个模组该有的产物；多工程布局下常见于误用了目录直编。";
+            if (prune.Warning != null) installPayload["pruneWarning"] = prune.Warning;
             payload["install"] = installPayload;
             if (check.Count > 0)
             {

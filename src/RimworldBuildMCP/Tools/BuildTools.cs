@@ -338,7 +338,7 @@ public static class BuildTools
             issues.GroupBy(i => i.Code).ToDictionary(g => g.Key, g => g.Count()), dllsChecked);
     }
 
-    [McpServerTool, Description("把编译产物安装进目标的 Assemblies 目录，先备份同名旧 DLL 再覆盖，最后回读元数据确认可加载。必须传 confirm=true 才会真正写盘。")]
+    [McpServerTool, Description("把编译产物安装进目标的 Assemblies 目录，先备份同名旧 DLL 再覆盖，装完回读元数据确认可加载，最后把这只 DLL 的旧备份收到最近 3 个（.bak_ 每装一次留一个，不收就堆成山；同目录别的 DLL 与其它文件不碰）。必须传 confirm=true 才会真正写盘。")]
     public static string install_dll(
         [Description("源 DLL 绝对路径")] string dllPath,
         [Description("目标模组目录（会写入其 Assemblies 子目录）")] string targetModDir,
@@ -373,6 +373,13 @@ public static class BuildTools
             var asmName = ModBuilder.ReadAssemblyName(dest);
             var nameMismatch = asmName != null && !asmName.Equals(name, StringComparison.OrdinalIgnoreCase);
             var pkg = AboutPackageId(targetModDir);
+            var prune = BackupPruner.Prune(dest);
+
+            var warnings = new List<string>();
+            if (nameMismatch)
+                warnings.Add("assembly-name-mismatch: 文件叫 " + name + ".dll，里面的 AssemblyName 是 " + asmName
+                             + "。游戏按文件名加载不会报错，但说明装的是别的工程的产物；确认 renameTo 传对。");
+            if (prune.Warning != null) warnings.Add(prune.Warning);
 
             return JsonSerializer.Serialize(new
             {
@@ -384,10 +391,9 @@ public static class BuildTools
                 fileName = name,
                 packageId = pkg,
                 postInstallMissing = check.Count,
-                warnings = nameMismatch
-                    ? new[] { "assembly-name-mismatch: 文件叫 " + name + ".dll，里面的 AssemblyName 是 " + asmName
-                              + "。游戏按文件名加载不会报错，但说明装的是别的工程的产物；确认 renameTo 传对。" }
-                    : Array.Empty<string>(),
+                prunedBackups = prune.Removed,
+                keptBackups = prune.KeptNames,
+                warnings,
                 note = check.Count > 0
                     ? "装上的 DLL 仍缺类型/成员，进游戏会炸，先回滚"
                     : (nameMismatch ? "DLL 引用在目标版本里全部能解析（程序集名与文件名不一致，见 warnings）" : "DLL 引用在目标版本里全部能解析")

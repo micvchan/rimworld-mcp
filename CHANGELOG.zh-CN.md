@@ -33,6 +33,16 @@
 
 实测（装载台，1.7）：`dev_cycle` 不传 `projectFile` → `method: refused`、`refused-multiple-projects`、没装；传 `Loadout.csproj` → 18 个源文件、`assemblyName: Loadout`、101,888 B 装上、`packageId: micvchan.loadout`、无 mismatch、`checkMod` 全绿。`extraRefs` 给一个不存在的路径 → `missing-refs` 警告，编译照过。无 csproj 的老工程（`DevProbePatch`）仍走目录直编，1 个源文件、241 引用。
 
+### 修复 — 装完自动收旧备份（每只 DLL 留最近 3 个）
+
+`install_dll` / `dev_cycle` 每装一次就在 `Assemblies` 下留一个 `<名字>.dll.bak_yyyyMMdd_HHmmss`，从来没人收：一个模组调几十次就是几十个同名备份，「回滚到哪一份」变成靠时间戳猜。现在装完顺手收掉，只留最近 3 个。
+
+- 新增 `Services/BackupPruner.cs`，只认**刚装这只 DLL 自己的**备份（`^<名字>\.dll\.bak_\d{8}_\d{6}$`）：同目录里别的 DLL 的备份、人手改名的 `.bak`、`deps.json` 一概不碰。
+- 排序按**文件名里的时间戳**，不看 `LastWriteTime`——拷文件会刷新写入时间，名字才是造备份那一刻。
+- 装完返回 `prunedBackups` / `keptBackups`，删了谁、留了谁都写清楚；删不掉不抛（安装已经成功），落 `prune-failed` 警告 / `pruneWarning`。保留 3 个这个数与 `MicvChanLoadout\Tools\prune-backups.ps1` 的默认值对齐，那边以后跑不跑都不影响正确性。
+
+实测（装载台，1.7）：连装三次，备份从 2 → 4 → 收到 3，`prunedBackups` 逐次报出被删的 `Loadout.dll.bak_…`，目录最终 `3 个 .bak_ + 当前 DLL`，`Loadout.deps.json` 原样还在；`dev_cycle` 走同一条路径同样生效。
+
 ## [0.7.0] — 2026-12-05
 
 > **Archive note**：本版「目录下有多个 csproj 又没指定 → `multiple-projects` 警告并退回目录直编」这条已被 0.7.1 取代：现在直接拒编（`exitCode -4` / `method refused`）。退回直编的产物能加载、能过体检，却把 CLI 的 `Main` 带进了游戏程序集，属于静默出错，不该保留。

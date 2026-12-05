@@ -116,17 +116,28 @@ public static class LoadoutAnalyzer
                     var ws = WorkshopIndex.Get(cat.Root).ByPackage(dep);
                     if (ws != null)
                     {
-                        // 依赖只在工坊里：如果 ModsConfig 没启用它，游戏运行时仍会从工坊目录加载，
-                        // 但一旦取消了工坊订阅就会真的缺 Def，所以降级成警告而不是硬错误。
-                        issues.Add(new Issue
-                        {
-                            Severity = "warning",
-                            Code = "dependency_in_workshop_only",
-                            PackageId = m.PackageId,
-                            Mod = m.Name,
-                            Message = $"依赖 {dep}（{ws.Name}）只在工坊目录里、没有复制进 Mods；工坊订阅有效时不影响加载",
-                            Position = m.OrderIndex + 1
-                        });
+                        // 依赖只在工坊目录里是常态（订阅的模组本来就不复制进 Mods）。
+                        // 真正要看的是它有没有在 ModsConfig 里启用——工坊里躺着不等于会被加载。
+                        var wsActive = cat.ActiveIds.Any(x => string.Equals(x, dep, StringComparison.OrdinalIgnoreCase));
+                        issues.Add(wsActive
+                            ? new Issue
+                            {
+                                Severity = "info",
+                                Code = "dependency_in_workshop_only",
+                                PackageId = m.PackageId,
+                                Mod = m.Name,
+                                Message = $"依赖 {dep}（{ws.Name}）由工坊副本提供，已在 ModsConfig 里启用",
+                                Position = m.OrderIndex + 1
+                            }
+                            : new Issue
+                            {
+                                Severity = "error",
+                                Code = "dependency_in_workshop_not_active",
+                                PackageId = m.PackageId,
+                                Mod = m.Name,
+                                Message = $"依赖 {dep}（{ws.Name}）在工坊里，但 ModsConfig 没启用它，运行时会缺这个模组",
+                                Position = m.OrderIndex + 1
+                            });
                         continue;
                     }
 
@@ -274,18 +285,40 @@ public static class LoadoutAnalyzer
             }
         }
 
-        // 启用了但目录里找不到：多半是模组被删、或 packageId 被作者改过
+        // 启用了但目录里找不到：多半是模组被删、或 packageId 被作者改过。
+        // 但 RimWorld 会直接从工坊 content/294100 加载模组，没复制进 <root>\<ver>\Mods 的照样是「已安装」，
+        // 只查 catalog（只扫 Mods 目录）会把几百个工坊模组误报成硬错误。
+        var workshop = WorkshopIndex.Get(cat.Root);
         foreach (var id in cat.ActiveIds)
         {
             if (id.StartsWith("ludeon.", StringComparison.OrdinalIgnoreCase) || CorePreceders.Contains(id)) continue;
             if (byPkg.ContainsKey(id)) continue;
+
+            var ws = workshop.ByPackage(id);
+            if (ws != null)
+            {
+                issues.Add(new Issue
+                {
+                    // Steam 用户常态就是「订阅了、没复制进 Mods」，按条报 error/warning 会淹掉真问题
+                    Severity = "info",
+                    Code = "active_in_workshop_only",
+                    PackageId = id,
+                    Mod = ws.Name,
+                    Message = $"在 ModsConfig 里启用，但 Mods 目录里没有它；工坊副本存在（{ws.Dir}），运行时会从工坊目录加载",
+                    Position = cat.ActiveIds.IndexOf(id) + 1
+                });
+                continue;
+            }
+
             issues.Add(new Issue
             {
                 Severity = "error",
                 Code = "active_not_found",
                 PackageId = id,
                 Mod = id,
-                Message = "在 ModsConfig 里启用，但 Mods 目录里没有这个 packageId（被删或改名）",
+                Message = workshop.Found
+                    ? "在 ModsConfig 里启用，但 Mods 目录和工坊目录里都没有这个 packageId（被删或改名）"
+                    : $"在 ModsConfig 里启用，Mods 目录里没有，且工坊目录未定位（{workshop.Error}）——无法确认是否已装",
                 Position = cat.ActiveIds.IndexOf(id) + 1
             });
         }

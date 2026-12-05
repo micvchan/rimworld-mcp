@@ -125,7 +125,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `build_mod` | 编译。默认**不执行**工程里的 `build.ps1`（那是任意代码），走 SDK 的 csc 直编；确实要跑项目脚本时显式授权。给 `projectFile`（或 `projectPath` 直接传 `.csproj`）就按工程定义编：只编 `<Compile>` 列的源文件、按 `<AssemblyName>` 命名产物、按 `<HintPath>` 引程序集——多工程布局必须走这条路，否则 CLI 的 `Main` 会一起被塞进游戏 DLL。返回 `assemblyName` / `sources` / `references` / `buildWarnings` 供自己核对。目录下有多个 csproj 又没指定时**拒绝编译**（`exitCode` `-4`、`method` `refused`，`buildWarnings` 落 `refused-multiple-projects`）——不猜，因为按目录直编的产物能加载却能跑错。引用默认吃全量 .NET 参考程序集（`packs\...\ref\net*`，退到共享运行时目录，只挑托管程序集），再被游戏程序集覆盖；`extraRefs` 填了不存在的路径会落 `missing-refs` 警告，不再静默跳过 |
 | `api_check` | 检查一个 DLL 引用的类型 / 成员 / 签名在目标版本是否还存在 |
 | `check_mod` | 整包体检，不需要先编译：XML 的 Class、源码里的反射、Harmony 目标 |
-| `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读引用复检；并比对文件名与该 DLL 的 `AssemblyName`，不一致给 `assembly-name-mismatch` 警告（`About.xml` 的 packageId 顺带列出来参考——packageId 与程序集名不是一对一，不比） |
+| `install_dll` | 装产物进模组目录，先备份旧 DLL，装完回读引用复检；并比对文件名与该 DLL 的 `AssemblyName`，不一致给 `assembly-name-mismatch` 警告（`About.xml` 的 packageId 顺带列出来参考——packageId 与程序集名不是一对一，不比）；装完顺手把这只 DLL 的旧备份收到最近 3 个（`prunedBackups` / `keptBackups` 告诉你删了谁），别的文件一律不碰 |
 | `type_info` | 查目标版本里某类型是否存在、有哪些成员（含参数个数与参数类型） |
 | `audit_mods` | 批量审计某个版本下所有模组的 DLL，按 SHA-256 缓存，只重查变过的 |
 | `diagnose` | 从报错文本或日志里抓类型名，报告谁定义了它、谁引用了它 |
@@ -136,7 +136,7 @@ dotnet build -c Release src/RimworldBuildMCP
 | `smoke_test` | 完整一次：已有实例就拒绝 → 启动 → 盯日志增量 → 给 `pass` / `warn` / `fail_fast` |
 | `game_stop` | 先正常关闭，实在不行再强杀（`force` 必须和 `confirm` 一起显式给） |
 | `scaffold_mod` | 生成一个**第一次就能被 `build_mod` 编过**的模组骨架：带 packageId 校验的 `About.xml`、`LoadFolders.xml`、各版本目录、Harmony 启动类、`.gitignore`、README |
-| `dev_cycle` | 一键开发循环：编译 → 装进该版本的 `Assemblies`（旧 DLL 自动备份）→ 装完再跑一次整包体检 → 可选冒烟。不传 `confirm` 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写出半份 DLL。`projectFile` 会透传给 `build_mod`，多工程布局下一条命令就能「编对 + 装对 + 体检」（不传又有多工程就拒编，不装）；返回里带 `build`（`projectFile` / `assemblyName` / `sourceCount` / `buildWarnings`）与 `install`（`assemblyName` / `packageId` / 文件名与程序集名不一致时的 `assembly-name-mismatch` 警告） |
+| `dev_cycle` | 一键开发循环：编译 → 装进该版本的 `Assemblies`（旧 DLL 自动备份）→ 装完再跑一次整包体检 → 可选冒烟。不传 `confirm` 只回计划、不写盘；编译失败就停在编译，不会把在跑的模组写出半份 DLL。`projectFile` 会透传给 `build_mod`，多工程布局下一条命令就能「编对 + 装对 + 体检」（不传又有多工程就拒编，不装）；返回里带 `build`（`projectFile` / `assemblyName` / `sourceCount` / `buildWarnings`）与 `install`（`assemblyName` / `packageId` / 文件名与程序集名不一致时的 `assembly-name-mismatch` 警告 / 收备份结果 `prunedBackups`） |
 | `new_def` | 生成 Def 的 XML 骨架到该版本的 `Defs` 子目录，并写一份 `DefInjected` 语言条目。支持 ThingDef / HediffDef / RecipeDef / ThoughtDef / TraitDef / IncidentDef；生成的是能加载的最小结构，数值和贴图仍要按设计改，同时回一条该 Def 期望的贴图路径 |
 | `new_comp` | 生成一个 ThingComp：`CompXxx` 子类 + `CompProperties_Xxx`，按需编译验证，并在 `Docs` 下留一段可直接粘进 ThingDef 的 `<comps>` 示例 |
 | `new_patch` | 生成 Harmony 补丁类骨架（prefix / postfix / transpiler），目标用**字符串**写，不必先引用对方 DLL；生成后默认编译并跑与 `api_check` 同一套目标解析，目标名拼错当场报 `harmony_missing_member` |
