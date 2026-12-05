@@ -1261,7 +1261,7 @@ internal static class DiagnoseTools
                 $"认出 {cat.Mods.Count} 个模组（启用 {active} 个），来源 {string.Join("、", bySource)}",
                 cat.Mods.Count > 0 ? null : "一个模组都没认到：确认 root / version 指对了，并且每个模组目录里有 About/About.xml。");
 
-            var saves = Path.Combine(LoadoutCatalog.GameDataDir(r, version), "Saves");
+            var saves = Path.Combine(r, version + "-SaveData", "Saves");
             var saveFiles = Directory.Exists(saves)
                 ? Directory.EnumerateFiles(saves, "*.rws").Select(p => new FileInfo(p)).OrderByDescending(f => f.LastWriteTime).ToList()
                 : new List<FileInfo>();
@@ -2151,7 +2151,7 @@ internal static class DiagnoseTools
 
     private static string? LatestSave(string r, string version)
     {
-        var dir = Path.Combine(LoadoutCatalog.GameDataDir(r, version), "Saves");
+        var dir = Path.Combine(r, version + "-SaveData", "Saves");
         if (!Directory.Exists(dir)) return null;
         return new DirectoryInfo(dir).GetFiles("*.rws")
             .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;

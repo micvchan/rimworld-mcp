@@ -72,12 +72,6 @@ public static class SaveDefs
         foreach (var m in cat.Mods)
             if (m.Active && Directory.Exists(m.Dir)) dirs.Add(m.Dir);
 
-        // 工坊副本不在 catalog 里（catalog 只扫 <root>\<ver>\Mods）。启用的工坊模组同样会提供 def，
-        // 漏掉它们会让存档里一半的 def 被算成「已安装模组里都找不到」。
-        var activeIds = new HashSet<string>(cat.ActiveIds, StringComparer.OrdinalIgnoreCase);
-        foreach (var w in WorkshopIndex.Get(root).Mods)
-            if (activeIds.Contains(w.PackageId) && Directory.Exists(w.Dir)) dirs.Add(w.Dir);
-
         var files = new List<string>();
         foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
         {

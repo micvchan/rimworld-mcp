@@ -83,26 +83,6 @@ public static class ModGuard
             var badPublished = copies.Any(c => c.Meta.IsSteam && c.Meta.PublishedFileId != null &&
                                                !string.Equals(c.Meta.PublishedFileId, c.Meta.Folder, StringComparison.OrdinalIgnoreCase));
 
-            // RimPort.ps1 造出来的移植层：目录里带 About\_PortInfo.txt，声称支持 1.7 并把 1.7 映射到 v1.6 内容。
-            // 这类撞车是「故意的」——同名两份里就是它要生效，工坊原件会被 ModLister 标成 *_steam 后不加载。
-            var ported = copies.Where(c => File.Exists(Path.Combine(c.Meta.Dir, "About", "_PortInfo.txt"))).ToList();
-
-            if (ported.Count > 0)
-            {
-                report.Groups.Add(new ShadowGroup(
-                    copies[0].Meta.PackageId,
-                    "info",
-                    $"RimPort 移植层：{string.Join("、", ported.Select(c => c.Meta.Folder))} 带 About\\_PortInfo.txt，"
-                    + "把 1.7 映射到模组自带的 v1.6 内容；游戏按 packageId 只会加载它，工坊原件被标 *_steam 后休眠——这是预期状态，别删",
-                    copies.Select(c => new ShadowCopy(
-                        c.Meta.Folder, c.Meta.Dir, TryLinkTarget(c.Meta.Dir), c.Meta.Active, c.Index,
-                        c.Meta.IsSteam, c.Meta.PublishedFileId,
-                        !c.Meta.IsSteam || c.Meta.PublishedFileId == null ||
-                        string.Equals(c.Meta.PublishedFileId, c.Meta.Folder, StringComparison.OrdinalIgnoreCase),
-                        c.Meta.Name, c.Meta.Source ?? "mods_dir")).ToList()));
-                continue;
-            }
-
             var why = new List<string> { $"{copies.Count} 份副本共用 packageId「{copies[0].Meta.PackageId}」" };
             if (activeId) why.Add("这个 id 在 ModsConfig 里是启用状态，因此游戏会加载枚举到的第一份，不一定是你要的那份");
             else why.Add("这些副本当前都没启用，但清单里一旦勾上就会变成上面的情况");
